@@ -163,6 +163,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=1700)
     parser.add_argument("--fetch-only", action="store_true")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--transfer", action="store_true",
+                       help="Keep the external contrast benchmark in its own tree")
     study.add_argument("--robust", action="store_true",
                        help="Isolate the six-style robustness study from previous runs")
     study.add_argument("--paired", action="store_true",
@@ -188,9 +190,10 @@ def main():
         ):
             parser.error("Reserved path or credential argument")
 
-    folder = ROOT / "artifacts" / ("robust" if opt.robust else "paired")
-    results = folder / "results" if opt.paired or opt.robust else RESULTS
-    transport = folder / "transport" if opt.paired or opt.robust else TRANSPORT
+    folder_name = next((key for key in ("paired", "robust", "transfer") if getattr(opt, key)), None)
+    folder = ROOT / "artifacts" / (folder_name or "")
+    results = folder / "results" if folder_name else RESULTS
+    transport = folder / "transport" if folder_name else TRANSPORT
     target = results / opt.name
     if os.path.lexists(target):
         parser.error("Local results already exist. Choose a different --name.")
