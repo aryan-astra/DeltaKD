@@ -2,8 +2,9 @@ import http.client
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 import unittest
+from unittest.mock import patch
 
 from scripts import office
 from tests.test_metrics import schedule
@@ -97,6 +98,61 @@ class OfficeTest(unittest.TestCase):
             dict(method="base", benchmark="copa", split="val", seed=9, score=1.0, n=1),
             dict(method="delta", benchmark="schedule", split="test", seed=7, score=0.5, n=24),
         ])
+
+    def test_score_cache_serves_reads_during_one_blocked_scan(self):
+        cache = office.ScoreCache(self.root)
+        started, release, returned = Event(), Event(), Event()
+        reads = []
+
+        def blocked_results(root):
+            started.set()
+            release.wait(timeout=10)
+            return [{"score": 1.0}]
+
+        def poll():
+            reads.extend(cache.read() for _ in range(20))
+            returned.set()
+
+        with patch.object(office, "_results", side_effect=blocked_results) as scan, \
+                patch.object(office, "Thread", wraps=Thread) as workers:
+            reader = Thread(target=poll, daemon=True)
+            reader.start()
+            try:
+                self.assertTrue(started.wait(timeout=3))
+                self.assertTrue(returned.wait(timeout=3), "reads blocked on the scan")
+                self.assertEqual(reads, [[]] * 20)
+                workers.assert_called_once()
+                scan.assert_called_once_with(self.root)
+            finally:
+                release.set()
+                reader.join(timeout=3)
+                self.assertTrue(cache.lock.acquire(timeout=3))
+                cache.lock.release()
+            self.assertEqual(cache.read(), [{"score": 1.0}])
+
+    def test_score_cache_refreshes_after_prediction_file_changes(self):
+        path = self.root / "artifacts" / "results" / "predictions.jsonl"
+        row = dict(id="x", group="g", field="choice", benchmark="copa", method="base",
+                   seed=9, split="val", gold="B", pred="B")
+        self.write_rows(path, [row])
+        cache = office.ScoreCache(self.root)
+
+        def refresh():
+            cache.read()
+            self.assertTrue(cache.lock.acquire(timeout=3))
+            cache.lock.release()
+            return cache.read()
+
+        with patch.object(office, "monotonic", return_value=10) as clock, \
+                patch.object(office, "_results", wraps=office._results) as scan:
+            self.assertEqual(refresh()[0]["score"], 1.0)
+            clock.return_value += 2
+            self.assertEqual(refresh()[0]["score"], 1.0)
+            scan.assert_called_once()
+            self.write_rows(path, [row, dict(row, id="y", pred="A")])
+            clock.return_value += 2
+            self.assertEqual(refresh()[0]["score"], 0.5)
+            self.assertEqual(scan.call_count, 2)
 
     def test_export_escapes_script_terminator_and_rejects_outside_write(self):
         attack = "</script><script>alert('hello')\u2028</script>"

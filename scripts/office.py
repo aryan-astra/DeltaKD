@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 import re
 import sys
+from threading import Lock, Thread
+from time import monotonic
 
 ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
@@ -111,7 +113,48 @@ def _results(root):
     return scores
 
 
-def status(root=ROOT, *, history_limit=160):
+class ScoreCache:
+    """Keep slow prediction scans off the live telemetry request path."""
+
+    def __init__(self, root):
+        self.root = root
+        self.scores = []
+        self.signature = None
+        self.next_check = 0
+        self.lock = Lock()
+
+    def _signature(self):
+        folder = _inside(self.root, self.root / "artifacts" / "results")
+        entries = []
+        if folder:
+            for path in sorted(folder.rglob("predictions.jsonl")):
+                resolved = _inside(self.root, path)
+                if resolved:
+                    stat = resolved.stat()
+                    entries.append((resolved, stat.st_mtime_ns, stat.st_size, stat.st_ino))
+        return tuple(entries)
+
+    def refresh(self):
+        try:
+            before = self._signature()
+            if self.signature != before:
+                scores = _results(self.root)
+                if self._signature() == before:
+                    self.scores = scores
+                    self.signature = before
+        except OSError:
+            pass  # A transfer can rename files while we scan. Retry on a later poll.
+        finally:
+            self.next_check = monotonic() + 1
+            self.lock.release()
+
+    def read(self):
+        if monotonic() >= self.next_check and self.lock.acquire(blocking=False):
+            Thread(target=self.refresh, daemon=True).start()
+        return self.scores
+
+
+def status(root=ROOT, *, history_limit=160, scores=None):
     office = root / "artifacts" / "office"
     roster = _parse(_read(root, office / "agents.json"))
     agents = []
@@ -130,7 +173,7 @@ def status(root=ROOT, *, history_limit=160):
     history = [_session(row) for row in deque(samples, maxlen=history_limit)]
     return dict(updated_at=datetime.now(timezone.utc).isoformat(), agents=agents,
                 session=history[-1] if history else _session({}), history=history,
-                results=_results(root), events=events)
+                results=_results(root) if scores is None else scores, events=events)
 
 
 def export(destination, root=ROOT):
@@ -165,7 +208,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             body = _read(root, root / "dashboard.html")
             mime = "text/html"
         elif path == "/status.json":
-            body = json.dumps(status(root), allow_nan=False).encode("utf-8")
+            body = json.dumps(status(root, scores=self.server.scores.read()),
+                              allow_nan=False).encode("utf-8")
             mime = "application/json"
         else:
             body = None
@@ -185,6 +229,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
 def server(port=8765, root=ROOT):
     httpd = ThreadingHTTPServer(("127.0.0.1", port), DashboardHandler)
     httpd.root = root
+    httpd.scores = ScoreCache(root)
+    httpd.scores.read()
     return httpd
 
 
