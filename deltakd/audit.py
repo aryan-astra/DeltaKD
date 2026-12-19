@@ -118,7 +118,38 @@ def _steps(path, train, manifest):
     return len(records), skipped
 
 
-def _run(path, datasets, seen):
+def _check_normalizer(method, manifest, train, digest, signal_files):
+    """Check the scale against matched teacher runs, independently of training code."""
+    if method not in ("delta", "shuffled", "focused", "distances"):
+        return
+    layer = manifest.get("config", {}).get("layer")
+    for path in signal_files:
+        metadata = path.with_name("manifest.json")
+        if metadata.exists():
+            teacher = json.loads(metadata.read_text(encoding="utf-8-sig"))
+            if teacher.get("hash", digest) != digest:
+                continue
+            if layer is not None and teacher.get("config", {}).get("layer", layer) != layer:
+                continue
+        signals = _read(path)
+        expected = {(r["group"], r["field"]) for r in train}
+        _require(len(signals) == len(expected) and
+                 {(r["group"], r["field"]) for r in signals} == expected,
+                 "teacher signal coverage mismatch")
+        squares = []
+        for row in signals:
+            a, b = row["linked"], row["fixed"]
+            _require(_finite(a) and _finite(b), "nonfinite teacher distances")
+            # Shuffling preserves the RMS of the signed linked-minus-fixed gaps.
+            values = (a, b) if method == "distances" else (a - b,)
+            squares.extend(x * x for x in values)
+        scale = max(0.01, math.sqrt(math.fsum(squares) / len(squares)))
+        recorded = manifest.get("normalizer")
+        _require(_finite(recorded) and math.isclose(recorded, scale, rel_tol=1e-5, abs_tol=1e-7),
+                 f"training normalizer mismatch (expected {scale:.9g})")
+
+
+def _run(path, datasets, seen, signal_files=()):
     rows = _read(path)
     panels = _panels(rows)
     manifest_path = path.with_name("manifest.json")
@@ -151,6 +182,8 @@ def _run(path, datasets, seen):
         seen.add(key)
         max_error = max(max_error, _check_prediction(row, source[row["id"]]))
     steps, skipped = _steps(path.with_name("steps.jsonl"), train, manifest)
+    if steps and manifest:
+        _check_normalizer(method, manifest, train, digest, signal_files)
     scores = []
     for panel in panels.values():
         stats = summarize(panel)
@@ -164,10 +197,11 @@ def _run(path, datasets, seen):
 def audit(source, data):
     """Raise ValueError on mismatches. Return only fingerprints and aggregate results."""
     datasets = _datasets(Path(data))
+    signal_files = sorted(Path(source).rglob("signals.jsonl"))
     runs, seen = [], set()
     for i, path in enumerate(sorted(Path(source).rglob("predictions.jsonl")), 1):
         try:
-            runs.append(_run(path, datasets, seen))
+            runs.append(_run(path, datasets, seen, signal_files))
         except (KeyError, TypeError, ValueError, OverflowError) as exc:
             raise ValueError(f"run {i}: {exc}") from exc
     _require(runs, "no predictions found")

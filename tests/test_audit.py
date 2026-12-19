@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -79,6 +80,51 @@ class AuditTest(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 write(log, [dict(step, **change)])
                 self.check()
+
+    def _training_run(self, method, scale):
+        write(self.path, [dict(r, method=method) for r in self.pred])
+        manifest = dict(steps=1, normalizer=scale, config=dict(method=method, layer=21))
+        (self.run / "manifest.json").write_text(json.dumps(manifest), encoding="utf8")
+        write(self.run / "steps.jsonl", [
+            dict(step=1, epoch=1, ids=list(range(12)), skipped=False, ce=1, auxiliary=0,
+                 loss=1, gradient_norm=0.5, lr=0.01, elapsed_s=1)
+        ])
+
+    def _signals(self, pairs):
+        teacher = self.root / "teacher"
+        teacher.mkdir(exist_ok=True)
+        write(teacher / "signals.jsonl", [
+            dict(group=r["group"], field=r["field"], linked=a, fixed=b, delta=a-b)
+            for r, (a, b) in zip(self.rows[:12:4], pairs)
+        ])
+
+    def test_gap_and_distance_normalizers(self):
+        self._signals([(0.03, 0.01), (0.02, 0.05), (0.04, 0.04)])
+        gap = math.sqrt((.02**2 + .03**2) / 3)
+        raw = math.sqrt((.03**2 + .01**2 + .02**2 + .05**2 + 2 * .04**2) / 6)
+        for method in ("delta", "shuffled", "focused", "distances"):
+            with self.subTest(method=method):
+                right, wrong = (raw, gap) if method == "distances" else (gap, raw)
+                self._training_run(method, right * 1.000005)
+                self.assertTrue(self.check()["ok"])
+                self._training_run(method, wrong)
+                with self.assertRaisesRegex(ValueError, "normalizer mismatch"):
+                    self.check()
+
+    def test_normalizer_floor_and_partial_results(self):
+        self._training_run("focused", 0.001)
+        self.assertTrue(self.check()["ok"])  # No teacher files in a partial export.
+        self._signals([(0.004, 0.003)] * 3)
+        with self.assertRaisesRegex(ValueError, "normalizer mismatch"):
+            self.check()
+        self._training_run("focused", 0.01)
+        self.assertTrue(self.check()["ok"])
+        self._training_run("distances", 0.01)
+        self.assertTrue(self.check()["ok"])
+        (self.run / "steps.jsonl").unlink()
+        (self.run / "manifest.json").write_text('{"config":{"method":"distances"}}',
+                                                 encoding="utf8")
+        self.assertTrue(self.check()["ok"])  # Frozen inference has no training scale.
 
 
 if __name__ == "__main__":

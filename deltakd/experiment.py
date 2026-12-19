@@ -230,7 +230,9 @@ def train_model(args, base, tokenizer, letters, rows, record):
         dump(args.output / "permutation.json", perm)
     if method in ("delta", "distances", "shuffled", "focused"):
         ds = target["distances"]
-        x = gap(ds) if method == "delta" else ds
+        # Normalize the target actually matched by the auxiliary loss.
+        # Shuffling rows or reweighting answers must not weaken the gap penalty.
+        x = ds if method == "distances" else gap(ds)
         scale = max(0.01, x.square().mean().sqrt().item())
     record["normalizer"] = scale
     record["params_trained"] = sum(p.numel() for p in trainable)
