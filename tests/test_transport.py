@@ -11,6 +11,28 @@ from scripts import colab
 
 
 class TransportTests(unittest.TestCase):
+    def test_format_probe_uploads_only_the_standalone_script(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            data = root / "input.jsonl"
+            data.write_text("{}\n")
+            script = root / "scripts/option_probe.py"
+            script.parent.mkdir()
+            script.write_text("# stand-in")
+            argv = ["colab.py", "--format-probe", "--session", "test", "--name", "format",
+                    "--data", str(data)]
+            with (patch.object(colab, "ROOT", root), patch("sys.argv", argv),
+                  patch("sys.stdout", io.StringIO()),
+                  patch.object(colab.subprocess, "run", side_effect=OSError("offline")) as run):
+                with self.assertRaisesRegex(OSError, "offline"):
+                    colab.main()
+            manifest = root / "artifacts/format_probe/transport/format.json"
+            job = json.loads(manifest.read_text())
+            self.assertIn(script, run.call_args.args[0])
+            self.assertTrue(job["format_probe"])
+            self.assertEqual(job["args"], [])
+            self.assertEqual(job["source_sha256"], colab.digest(script))
+
     def test_probe_records_isolated_cache_before_upload(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

@@ -107,6 +107,9 @@ try:
     cache = "probe-cache" if job.get("probe") else "cache"
     sys.argv = [str(code), "--data", str(data), "--output", str(output),
                 "--cache", str(base / "deltakd" / cache), "--session", job["session"], *job["args"]]
+    if job.get("format_probe"):
+        output.mkdir(parents=True)
+        sys.argv = [str(code), "--data", str(data), "--output", str(output / "format.jsonl")]
     try:
         runpy.run_path(str(code), run_name="__main__")
     except SystemExit as exc:
@@ -164,6 +167,10 @@ def main():
     parser.add_argument("--timeout", type=int, default=1700)
     parser.add_argument("--fetch-only", action="store_true")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--format-probe", action="store_true",
+                       help="Run the standalone validation-only choice format probe")
+    study.add_argument("--schema", action="store_true",
+                       help="Isolate the dialogue schema diagnostic")
     study.add_argument("--probe", action="store_true",
                        help="Isolate diagnostic model and teacher passes, including remote cache")
     study.add_argument("--transfer", action="store_true",
@@ -182,6 +189,9 @@ def main():
     if opt.fetch_only:
         if opt.data or opt.args:
             parser.error("--fetch-only takes only --name and --session")
+    elif opt.format_probe:
+        if not opt.data or opt.args:
+            parser.error("The format probe requires --data FILE and no extra arguments")
     elif not opt.data or opt.args[:1] != ["--"] or len(opt.args) < 2:
         parser.error("Provide --data FILE -- EXPERIMENT_ARGS")
     args = opt.args[1:]
@@ -193,7 +203,8 @@ def main():
         ):
             parser.error("Reserved path or credential argument")
 
-    folder_name = next((key for key in ("paired", "robust", "transfer", "probe")
+    source = ROOT / "scripts" / "option_probe.py" if opt.format_probe else SOURCE
+    folder_name = next((key for key in ("paired", "robust", "transfer", "probe", "format_probe", "schema")
                         if getattr(opt, key)), None)
     folder = ROOT / "artifacts" / (folder_name or "")
     results = folder / "results" if folder_name else RESULTS
@@ -215,12 +226,14 @@ def main():
             "session": opt.session,
             "name": opt.name,
             "id": "deltakd_" + secrets.token_hex(12),
-            "source_sha256": digest(SOURCE),
+            "source_sha256": digest(source),
             "data_sha256": digest(opt.data),
             "args": args,
         }
         if opt.probe:
             job["probe"] = True
+        if opt.format_probe:
+            job["format_probe"] = True
         with manifest.open("x", encoding="utf-8") as f:
             json.dump(job, f, indent=2)
     uid = job["id"]
@@ -257,7 +270,7 @@ def main():
             output = (temp / "receipt").read_text(encoding="ascii")
         else:
             # The CLI file API is rooted at / while the notebook starts in /content.
-            call("upload", SOURCE, "/content/" + uid + ".py")
+            call("upload", source, "/content/" + uid + ".py")
             call("upload", opt.data.resolve(), "/content/" + uid + ".jsonl")
             entry = temp / "entry.py"
             entry.write_text(f"exec({REMOTE!r}, {{'job': {job!r}}})\n", encoding="utf-8")
