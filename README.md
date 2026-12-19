@@ -4,7 +4,7 @@
 
 **Feature-Aligned Knowledge Distillation for Efficient Instruction-Tuned Large Language Models**
 
-[Research question](#research-question) · [Method](#method) · [Related work](#related-work) · [Implementation](#implementation) · [Evaluation](#evaluation)
+[Research question](#research-question) · [Method](#method) · [Related work](#related-work) · [Evaluation](#evaluation) · [Run the pilot](RUNBOOK.md) · [Study protocol](PROTOCOL.md)
 
 </div>
 
@@ -12,7 +12,9 @@
 
 DeltaKD investigates whether a small language model can learn this distinction from a larger model. The student learns the correct answers and studies how the teacher's internal representations shift across carefully matched instructions.
 
-> **Research proposal** · The experiment below is planned. This repository currently contains the design. Training code, checkpoints and benchmark results are pending.
+> **Research pilot** · Qwen3-1.7B → Qwen3-0.6B · One Colab GPU · Three matched training seeds
+>
+> The repository includes the [training code](deltakd/experiment.py), [result checks](deltakd/audit.py) and an [interactive lab dashboard](dashboard.html). The pilot measures how consistently a model selects the right value from two choices. Free-form editing remains an open question.
 
 ## Research question
 
@@ -25,7 +27,7 @@ The original calendar looks identical under two different rules. Only one rule m
 | One hour before the meeting | 09:00 | **10:00** |
 | Fixed at 09:00 | 09:00 | **09:00** |
 
-The four cells are four independent prompts. A model that always keeps the review at 09:00 gets three answers right while missing the only change that matters. **We count the group as correct only when all four records are correct**, including the meeting time and unrelated details such as the room.
+Each cell describes one situation. We ask three independent questions about the meeting time, review time and room. A model that always keeps the review at 09:00 gets three answers right while missing the only change that matters. **We count the group as correct only when all four records are correct**, including the meeting time and unrelated details such as the room.
 
 The research question is whether matching the teacher's **change in sensitivity to the instruction** improves this score beyond learning from the same answers or matching each example's features independently.
 
@@ -35,7 +37,7 @@ The **Δ** in DeltaKD represents a difference between two changes. **KD** stands
 
 ```mermaid
 flowchart LR
-    A["Four matched prompts"] --> B["Frozen teacher"]
+    A["Four prompts per field"] --> B["Frozen teacher"]
     A --> C["Reference answers"]
     B --> D["Feature change per field"]
     C --> E["Train the student"]
@@ -64,19 +66,19 @@ d_{m,r} = 1 - \cos(h_{m,r,\mathrm{keep}}, h_{m,r,\mathrm{move}})
 ```math
 \Delta_m = d_{m,\mathrm{linked}} - d_{m,\mathrm{fixed}}
 \qquad
-\mathcal{L} = \mathcal{L}_{\mathrm{answer}} + \lambda\,\mathbb{E}_{\mathrm{group,field}}[(\Delta_S-\Delta_T)^2]
+\mathcal{L} = \mathcal{L}_{\mathrm{answer}} + 0.1\,\mathbb{E}_{\mathrm{group,field}}\left[\left(\frac{\Delta_S-\Delta_T}{s}\right)^2\right]
 ```
 
-- $T$ is the frozen teacher and $S$ is the student. The answer loss is cross-entropy over the reference answer tokens. The reference values come from the underlying rules.
+- $T$ is the frozen teacher and $S$ is the student. The answer loss is cross-entropy over the two candidate logits for A and B. The reference values come from the underlying rules.
 - Each model computes distances in its own feature space. Only a scalar per group and field is needed from the teacher for this loss, even when hidden vectors have different widths.
-- The difference measures **magnitude**. It discards direction, and two wrong distances can still yield the correct difference. We therefore evaluate the generated answers and compare against matching both distances separately.
-- Select the layer and the weight $\lambda$ on validation data. Check whether the teacher's signal distinguishes dependent fields from unrelated fields, including under paraphrases. A weak or inconsistent signal is a reason to reconsider the method.
+- The signed difference tells us which rule produced a larger shift. It discards the direction of each vector change. Two incorrect distances can yield the correct difference, so we also train a student to match both distances separately.
+- Both models use hidden state 21 at the last token of the non-thinking chat prompt. The scale $s$ is the root mean square of training-set teacher differences, floored at 0.01. The [signal analysis](deltakd/signals.py) checks how this quantity varies by field.
 
 </details>
 
 ## Related work
 
-| Prior work | What it contributes | What DeltaKD will test |
+| Prior work | What it contributes | What DeltaKD tests |
 | :--- | :--- | :--- |
 | [DSDN](https://arxiv.org/abs/2302.08220) | Transfers information about dialogue fields and learns which fields update together. | Does comparing two rules help when identical starting values require different updates? |
 | [Circuit Distillation](https://arxiv.org/abs/2509.25002) | Aligns representations of corresponding components across models. | Can a single distance difference per field provide useful supervision? |
@@ -84,49 +86,50 @@ d_{m,r} = 1 - \cos(h_{m,r,\mathrm{keep}}, h_{m,r,\mathrm{move}})
 | [EditPropBench](https://arxiv.org/abs/2605.02083) | Evaluates direct, downstream and unrelated edits in scientific manuscripts. | Can a compact model learn to distinguish these cases in structured records? |
 | [Keep the Receipts](https://arxiv.org/abs/2612.18963) | Tracks why dialogue facts hold in an explicit dependency ledger. | How reliably can the student apply a stated rule without a ledger at inference? |
 
-The proposed contribution is a controlled experiment on this particular training signal. Feature alignment, paired examples and dependency tracking all have precedents. Whether combining them this way improves reliability remains open.
+The contribution under investigation is a controlled experiment on this particular training signal. Feature alignment, paired examples and dependency tracking all have precedents. Whether combining them this way improves reliability remains open.
 
 ## Implementation
 
-The pilot will use a **Google Colab notebook**. The teacher and student will run in separate stages so they do not need to occupy GPU memory together.
+The teacher processes the training prompts once. The student then trains on the stored signals and answers computed from the rules. A mistaken teacher answer never replaces a reference label.
 
-| Stage | Planned approach |
+| Stage | Implementation |
 | :--- | :--- |
-| Data | Generate 300 matched groups, giving 1,200 scenarios before field queries. Vary times, offsets, wording, field order and irrelevant details. Compute expected values with a deterministic rule engine. |
-| Teacher | Run [Qwen3-1.7B](https://huggingface.co/Qwen/Qwen3-1.7B) with thinking disabled. Check its answers against the rules and compare it with the starting student before training. Cache training signals separately for each comparison. |
-| Student | Tune [Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) with [LoRA](https://arxiv.org/abs/2106.09685) and thinking disabled. Keep the four prompts for each field together when computing the loss. |
-| Inference | Generate each field independently. Assemble the record without correcting predictions or copying protected values in code. Count missing or invalid values as errors. |
-| Recovery | Save model revisions, data splits, run settings and resumable checkpoints. [Free Colab resources](https://research.google.com/colaboratory/faq.html) vary, so measure peak memory and step time before scaling up. |
+| Prepare | [Generate](deltakd/schedules.py) 300 groups with separate wording families for training, validation and testing. Keep every variation of a schedule together. |
+| Extract | Run [Qwen3-1.7B](https://huggingface.co/Qwen/Qwen3-1.7B) on 2,160 training questions. Save feature vectors, A/B scores and 540 pairs of distances. The extra vectors support comparison methods. |
+| Tune | Train [Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) using [LoRA](https://arxiv.org/abs/2106.09685) on query and value projections. Keep four related prompts together. Each step includes three such sets. One pass takes 180 optimizer steps. |
+| Freeze | [Check](deltakd/freeze.py) the dataset hashes, training order and starting losses. Record the adapter digests before evaluation. Verify that the held-out run restored the same weights. |
+| Score | Compare the next-token scores for A and B with thinking disabled. The student runs by itself. Each field is scored separately, with no post-processing to repair answers. |
 
 ## Evaluation
 
-### What counts as success?
+**Primary outcome** · A schedule group passes only if all 12 choices are correct. The test uses 80 unseen groups. We also measure individual accuracy, missed changes and unnecessary edits. The [protocol](PROTOCOL.md) documents the earlier prompt failure, the corrected shuffled comparison and the limits of this task.
 
-The primary measure is **complete-group accuracy** on unseen scenarios. A group passes only if every field in each of its four records matches the reference. We will also report missed updates, unintended changes and invalid outputs separately.
+| Comparison | What it tests | Seeds |
+| :--- | :--- | :---: |
+| **DeltaKD vs answer-only training** | Does a teacher's change in sensitivity add value beyond correct answers? | 3 |
+| Separate distances | Would matching both changes individually work just as well? | 3 |
+| Shuffled signals | Does matching each example to its own teacher signal matter? | 3 |
+| Change labels | Can an inexpensive rule-generated label give the same benefit? | 1 |
+| Feature matching | What if a learned projection matches the teacher on each prompt independently? | 1 |
+| Teacher probabilities | What if the student matches the teacher's relative confidence in A and B? | 1 |
+| Hardest answer, with and without DeltaKD | Does emphasizing the most difficult choice in each set improve complete groups? | 1 |
 
-Split by underlying scenario and wording family **before** generating variants. Keep each group in one split. Use validation examples to choose settings, then freeze them before the final test.
+The original teacher and untuned student provide reference scores. Only the first comparison on controlled schedules is primary. The [paired analysis](deltakd/primary.py) averages differences across seeds 17, 42 and 73. It resamples the same groups across seeds 10,000 times. Its intervals describe uncertainty over examples conditional on the three training runs.
 
-### What will we compare?
+### External checks
 
-| Experiment | What the student learns from |
-| :--- | :--- |
-| Untuned student | Original checkpoint, with no additional training |
-| Answer supervision | Correct answers for all four prompts |
-| Explicit change labels | Correct answers plus a rule-generated label indicating whether each field changes |
-| Standard feature alignment | Correct answers plus a learned projection that matches student features to teacher features on individual prompts |
-| Separate distances | Correct answers plus the teacher's linked and fixed distances matched individually |
-| **DeltaKD** | **Correct answers plus the difference between those distances** |
+- **[MultiWOZ 2.4](https://aclanthology.org/2022.sigdial-1.34/)** · The [adapted test](deltakd/multiwoz.py) uses 128 choices across 115 dialogues. Half require replacing a field, half preserving it. The score measures field selection. Full dialogue-state tracking requires a different evaluation.
+- **[SuperGLUE COPA](https://super.gluebenchmark.com/tasks)** · The [loader](deltakd/copa.py) verifies the source archive and keeps all 100 labeled validation questions in their original answer order. This checks cause-and-effect choices after fine-tuning. It yields a public validation score only.
+- **[TinkerBench](https://thinkingmachines.ai/news/tinkerbench/)** evaluates agents that run training projects. It inspired the separation of development, cost tracking and held-out evaluation. DeltaKD reports its own task scores.
 
-Use the same starting student, training examples, update budget and decoding settings across trained variants. Include the frozen teacher as a reference. Repeat with multiple seeds and report uncertainty by resampling whole test groups.
+### Reproduce the pilot
 
-### Where will we test?
+```sh
+uv sync --frozen --extra report
+uv run --no-sync python -m unittest discover -s tests
+uv run --no-sync python scripts/office.py
+```
 
-- **Controlled schedules** measure whether the student follows dependencies it has never seen in exactly that wording. This is the primary benchmark.
-- **[MultiWOZ 2.4](https://aclanthology.org/2022.sigdial-1.34/)** provides a separate check on human booking dialogues. Select corrections and unchanged turns using criteria fixed on validation data. Supply the previous annotated state and dialogue through the current request. Score edited and preserved fields separately. This dataset does not directly label the scheduling rules above.
-- **[TinkerBench](https://thinkingmachines.ai/news/tinkerbench/)** informs the evaluation design. We borrow its emphasis on held-out quality and cost. TinkerBench evaluates fine-tuning agents, so these experiments will report their own scores.
+Open [the local lab](http://127.0.0.1:8765/) and follow the [Colab runbook](RUNBOOK.md) in a second terminal. The server displays measurements as the CLI receives them. Select a desk to inspect its recorded task, replay GPU samples or compare methods on the scoreboard. Desk assignments are a separate project log.
 
-### What will we report?
-
-Report accuracy alongside teacher preprocessing time, student training time, peak GPU memory, cache size and inference latency per complete record on the same hardware. Count every field query in latency measurements.
-
-The central test is whether the extra teacher computation earns a measurable improvement over cheaper alternatives. If simple change labels work just as well, that result matters for choosing how to train a small model.
+The local `artifacts/` directory holds datasets, checkpoints, per-step losses, per-question predictions, telemetry and reports. The [reporting tools](deltakd/contrast.py) produce CSV, PNG and SVG comparisons, and the dashboard can be saved as one offline HTML file. Report extraction time separately from student training. Batched scoring time measures throughput and cannot establish interactive latency.
