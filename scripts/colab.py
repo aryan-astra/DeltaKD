@@ -105,7 +105,7 @@ previous = sys.argv, Path.cwd()
 try:
     os.chdir(base)
     sys.argv = [str(code), "--data", str(data), "--output", str(output),
-                "--cache", str(base / "deltakd/cache"), *job["args"]]
+                "--cache", str(base / "deltakd/cache"), "--session", job["session"], *job["args"]]
     try:
         runpy.run_path(str(code), run_name="__main__")
     except SystemExit as exc:
@@ -162,6 +162,8 @@ def main():
     parser.add_argument("--data", type=Path)
     parser.add_argument("--timeout", type=int, default=1700)
     parser.add_argument("--fetch-only", action="store_true")
+    parser.add_argument("--paired", action="store_true",
+                        help="Isolate the paired wording follow-up from the original study")
     parser.add_argument("args", nargs=argparse.REMAINDER)
     opt = parser.parse_args()
     if opt.timeout < 1:
@@ -183,12 +185,15 @@ def main():
         ):
             parser.error("Reserved path or credential argument")
 
-    target = RESULTS / opt.name
+    folder = ROOT / "artifacts" / "paired"
+    results = folder / "results" if opt.paired else RESULTS
+    transport = folder / "transport" if opt.paired else TRANSPORT
+    target = results / opt.name
     if os.path.lexists(target):
         parser.error("Local results already exist. Choose a different --name.")
-    RESULTS.mkdir(parents=True, exist_ok=True)
-    TRANSPORT.mkdir(parents=True, exist_ok=True)
-    manifest = TRANSPORT / f"{opt.name}.json"
+    results.mkdir(parents=True, exist_ok=True)
+    transport.mkdir(parents=True, exist_ok=True)
+    manifest = transport / f"{opt.name}.json"
     if opt.fetch_only:
         job = json.loads(manifest.read_text(encoding="utf-8"))
         if (job["session"], job["name"]) != (opt.session, opt.name) or not re.fullmatch(
@@ -207,7 +212,7 @@ def main():
         with manifest.open("x", encoding="utf-8") as f:
             json.dump(job, f, indent=2)
     uid = job["id"]
-    log = TRANSPORT / f"{uid}.log"
+    log = transport / f"{uid}.log"
 
     def call(action, *params):
         print(f"{uid} {action}", flush=True)
@@ -233,7 +238,7 @@ def main():
             raise RuntimeError(f"colab {action} failed with exit code {status}")
         return marker
 
-    with tempfile.TemporaryDirectory(dir=TRANSPORT) as tmp:
+    with tempfile.TemporaryDirectory(dir=transport) as tmp:
         temp = Path(tmp)
         if opt.fetch_only:
             call("download", "/content/" + uid + ".done", temp / "receipt")
@@ -250,7 +255,7 @@ def main():
             raise RuntimeError("No valid remote completion marker")
         with log.open("a", encoding="utf-8") as f:
             print(match[0], file=f)
-        archive = TRANSPORT / f"{uid}.zip"
+        archive = transport / f"{uid}.zip"
         if not archive.exists():
             incoming = temp / "download.zip"
             call("download", "/content/" + archive.name, incoming)
