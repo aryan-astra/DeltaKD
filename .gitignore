@@ -1,0 +1,18 @@
+# All input archives, training traces, model weights and private per-row records
+/artifacts/
+/runs/
+.cache/
+.venv/
+.env
+.env.*
+__pycache__/
+*.py[cod]
+*.safetensors
+*.pt
+*.bin
+*.pem
+*.key
+*.log
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
