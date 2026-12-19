@@ -11,7 +11,8 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);font:15px/1.45 "Segoe UI",Arial,sans-serif;color:var(--type);font-variant-numeric:tabular-nums}
 button{font:inherit;cursor:pointer;color:inherit}
-button:focus-visible{outline:3px solid white;outline-offset:3px}
+button:focus-visible,select:focus-visible,.log:focus-visible{outline:3px solid white;outline-offset:2px}
+.log:focus-visible{outline-offset:-3px}
 main{max-width:1520px;margin:auto;padding:0 clamp(12px,3vw,56px) 40px}
 header,.row,.heading,.line,.tools,.legend,.pair,.identity{display:flex;align-items:center;gap:12px}
 header,.heading,.line,.row{justify-content:space-between}
@@ -63,14 +64,38 @@ aside{display:flex;flex-direction:column}
 #meters{display:grid;gap:12px}
 #run{padding-top:14px;border-top:1px solid var(--stroke);display:grid;gap:7px}
 .lower{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:18px;margin-top:18px}
-.log{max-height:314px;overflow:auto;scrollbar-color:#454b70 var(--panel);scrollbar-width:thin}
-table{width:100%;border-collapse:collapse;font-size:13px;text-align:left;white-space:nowrap}
-th,td{padding:10px 12px;border-top:1px solid var(--stroke)}
-tr>*:first-child{padding-left:20px}
+.spark{width:45%;max-width:160px;height:21px;margin:-2px auto -2px 10px}
+.log{max-height:488px;overflow:auto;scrollbar-color:#454b70 var(--panel);scrollbar-width:thin}
+.activity{display:flex;flex-direction:column}
+#events{flex-grow:1;max-height:574px}
+.filters{display:flex;gap:8px;flex-wrap:wrap}
+select{font:13px "Segoe UI",Arial,sans-serif;padding:6px 8px;border-radius:6px;background:#1d213b;color:var(--type);border:1px solid #454c72;cursor:pointer}
+select:hover{border-color:var(--violet)}
+#set{color:var(--mint)}
+.explain{font-size:13px;color:#c2c8e1;padding:0 20px 14px;line-height:1.5}
+.explain b{color:var(--type)}
+.explain span{display:block}
+table{width:100%;border-collapse:collapse;font-size:14px;text-align:left;table-layout:fixed}
+caption{text-align:left;background:#1e233d;border-top:1px solid var(--stroke);padding:10px 20px;overflow-wrap:anywhere}
+caption .row{gap:4px 12px;flex-wrap:wrap}
+caption strong{font-size:15px;color:var(--sky)}
+.criterion{margin-top:2px;color:#d3d6ea;font-size:13px}
+th,td{padding:8px;border-top:1px solid #272d48;overflow-wrap:anywhere;vertical-align:middle}
+tr>*:first-child{width:50%;padding-left:20px}
 tr>*:last-child{padding-right:20px}
-th{font:12px var(--mono);color:var(--low);background:#101426;position:sticky;top:0}
-td:nth-child(n+4),th:nth-child(n+4){text-align:right;font-family:var(--mono)}
-td:last-child{color:var(--mint);font-weight:bold}
+thead th{font:12px var(--mono);color:var(--low);background:#101426}
+tbody th{font-weight:500}
+td,thead th:not(:first-child){text-align:right;font-family:var(--mono)}
+tbody tr:hover{background:#1c2038}
+.pct{font-weight:bold;color:var(--type)}
+.correct{font:12px var(--mono);margin-left:10px;color:var(--low);white-space:nowrap}
+.pct i{display:block;margin:3px 0 0 auto;width:75%;max-width:98px;height:3px;background:#333856}
+.pct i b{background:var(--sky);height:100%;display:block}
+.baseline{color:var(--violet)}
+.baseline .pct i b{background:var(--violet)}
+.gain{color:var(--mint)}
+.drop{color:var(--rose)}
+.same{color:var(--low)}
 .event,.empty{border-top:1px solid var(--stroke);padding:14px 20px;font-size:14px;color:#d0d4ed}
 .event{display:flex;gap:15px;align-items:baseline;overflow-wrap:anywhere}
 time{white-space:nowrap;color:var(--sky)}
@@ -100,6 +125,12 @@ footer{padding-top:20px}
  h2{font-size:17px}
  .heading{gap:6px}
  .heading,.inspector,.side{padding:14px}
+ .explain{padding:0 14px 12px}
+ caption{padding:10px 14px}
+ tr>*:first-child{padding-left:14px;width:45%}
+ tr>*:last-child{padding-right:14px}
+ th,td{padding:8px 4px}
+ table{font-size:13px}
  #portrait{width:48px;flex-basis:48px}
  .inspector{gap:10px}
  aside{display:flex;align-items:stretch}
@@ -110,11 +141,16 @@ footer{padding-top:20px}
  .desk .label{font-size:11px}
 }
 @media(max-width:480px){
+ .correct{display:block;margin:2px 0 0}
  .legend{font-size:11px}
  .room .heading{flex-direction:column;align-items:flex-start}
  .tools .status{font-size:10px}
  .status{letter-spacing:0}
  .event{flex-direction:column;gap:3px}
+ .filters{width:100%}
+ select{min-height:36px;min-width:0;flex:1;padding:5px}
+ thead th{font-size:11px}
+ td:last-child{font-size:12px}
 }
 </style>
 </head>
@@ -161,10 +197,25 @@ footer{padding-top:20px}
 </aside>
 </div>
 <div class="lower">
-<section><div class="heading"><h2>Scoreboard</h2><span class="note" id="scoreCount"></span></div>
-<div id="scores" class="log"></div></section>
-<section><div class="heading"><h2>Activity log</h2><span class="note">Latest first</span></div>
-<div id="events" class="log"></div></section>
+<section aria-labelledby="boardTitle">
+<div class="heading"><h2 id="boardTitle">Scoreboard</h2>
+<div class="filters">
+<select id="set" aria-label="Results panel" aria-controls="scores">
+<option value="development">Development</option>
+<option value="final">Final</option>
+<option value="training">Training</option>
+</select>
+<select id="sort" aria-label="Sort each benchmark" aria-controls="scores">
+<option value="high">Highest first</option>
+<option value="low">Lowest first</option>
+<option value="name">Method A–Z</option>
+</select>
+</div></div>
+<div class="explain"><span id="panelHint"></span>
+<b>vs SFT</b> shows the difference in percentage points (pp) from answer-only training on the same benchmark, split and seed.</div>
+<div id="scores" class="log" tabindex="0" role="region" aria-label="Benchmark scores"></div></section>
+<section class="activity"><div class="heading"><h2>Activity log</h2><span class="note">Latest first</span></div>
+<div id="events" class="log" tabindex="0" role="region" aria-label="Recent activity"></div></section>
 </div>
 <footer class="small" id="foot"></footer>
 </main>
@@ -453,13 +504,63 @@ function memory(label,used,max,unit,precision,color){
   const percent=num(used)&&num(max)&&max>0?used/max*100:null;
   return meter(label,value(used,'',precision)+' / '+value(max,'',precision)+' '+unit,percent,color);
 }
+const methodNames=new Map(Object.entries({
+  base:'Untuned student',teacher:'Teacher',sft:'Answer-only SFT',
+  labels:'Change labels',soft:'Teacher probabilities',features:'Feature matching',
+  distances:'Separate distances',delta:'DeltaKD',shuffled:'Shuffled signals',
+  worst:'Hardest answer',focused:'Hardest answer + Δ'
+}));
+function methodName(m){return methodNames.get(m) || m || 'Unknown method'}
+
+// Use the actual sample times and a fixed 0–100% scale. Stop at gaps or device changes.
+function gpuHistory(s,index,meterNode) {
+  if(!Array.isArray(data.history)||!data.history.length)return;
+  const end=ts(s.sampled_at),device=s.gpus[index]?.name;
+  const ordered=[...data.history,s].filter(sample=>ts(sample?.sampled_at)<=end)
+    .sort((a,b)=>ts(b.sampled_at)-ts(a.sampled_at));
+  const points=[];
+  for(const sample of ordered){
+    const t=ts(sample.sampled_at),gpu=sample.gpus?.[index];
+    const prev=points.at(-1);
+    if(prev && t===prev.t)continue;
+    if((prev && prev.t-t>60000)||sample.name!==s.name||gpu?.name!==device||
+       !num(gpu?.util_pct)||gpu.util_pct<0||gpu.util_pct>100)break;
+    points.push({t,y:gpu.util_pct});
+    if(points.length===48)break;
+  }
+  if(points.length<2)return;
+  const start=points.at(-1).t;
+  const coords=points.reverse().map(p=>[2+116*(p.t-start)/(end-start),19-.17*p.y]);
+  const ns='http://www.w3.org/2000/svg';
+  const spark=document.createElementNS(ns,'svg');
+  spark.setAttribute('class','spark');
+  spark.setAttribute('viewBox','0 0 120 21');
+  spark.setAttribute('preserveAspectRatio','none');
+  spark.setAttribute('role','img');
+  const title=document.createElementNS(ns,'title');
+  const values=points.map(p=>p.y);
+  title.textContent='GPU use · '+points.length+' samples over '+Math.round((end-start)/1000)+
+    ' s · '+Math.min(...values)+'% to '+Math.max(...values)+'%';
+  spark.setAttribute('aria-label',title.textContent);
+  const trace=document.createElementNS(ns,'polyline');
+  trace.setAttribute('points',coords.map(p=>p.join(',')).join(' '));
+  trace.setAttribute('fill','none');
+  trace.setAttribute('stroke',sessionOK?colors.active:colors.unknown);
+  trace.setAttribute('stroke-width','1.7');
+  trace.setAttribute('stroke-linejoin','round');
+  trace.setAttribute('vector-effect','non-scaling-stroke');
+  spark.append(title,trace);
+  meterNode.querySelector('strong').before(spark);
+}
 function hardware(s) {
   const gpus=Array.isArray(s.gpus)?s.gpus.filter(Boolean):[];
   const items=[];
   (gpus.length?gpus:[{}]).forEach((g,i)=>{
     const id=gpus.length>1?' '+(i+1):'';
     if(gpus.length>1)items.push(node('div',g.name||'GPU'+id,'small'));
-    items.push(meter('GPU'+id,value(g.util_pct,'%'),g.util_pct,colors.active));
+    const gpu=meter('GPU'+id,value(g.util_pct,'%'),g.util_pct,colors.active);
+    gpuHistory(s,i,gpu);
+    items.push(gpu);
     items.push(memory('VRAM'+id,g.used_mib,g.total_mib,'MiB',0,colors.done));
   });
   items.push(meter('CPU',value(s.cpu_pct,'%'),s.cpu_pct,'#ba9aff'));
@@ -469,24 +570,115 @@ function hardware(s) {
   $('sample').textContent=num(ts(s.sampled_at))?'Sampled '+local(s.sampled_at):'No hardware readings';
   const run=$('run');
   run.replaceChildren(line(sessionOK||s.status==='offline'?'Session':'Last session state',s.status||'Unknown'));
-  if(s.method||s.phase)run.append(node('div',[s.method,s.phase].filter(Boolean).join(' · ')));
+  if(s.method||s.phase)run.append(node('div',[s.method&&methodName(s.method),s.phase].filter(Boolean).join(' · ')));
   run.append(meter('Step',value(s.step)+' / '+value(s.total),num(s.step)&&s.total>0?s.step/s.total*100:null,colors.active));
   run.append(line('Loss',value(s.loss,'',4)));
 }
-function history(){
-  const results=Array.isArray(data.results)?data.results.filter(Boolean):[];
-  const events=Array.isArray(data.events)?data.events.filter(Boolean):[];
-  $('scoreCount').textContent=results.length?results.length+' records':'';
-  if(results.length){
-    const table=node('table'),head=table.createTHead().insertRow(),body=table.createTBody();
-    table.setAttribute('aria-label','Evaluation scores');
-    for(const col of ['Method','Benchmark','Split','Seed','N','Score'])head.append(node('th',col));
-    for(const r of results){
-      const tr=body.insertRow();
-      for(const v of [r.method,r.benchmark,r.split,r.seed,r.n,num(r.score)?value(r.score*100,'%',1):null])tr.append(node('td',v??'—'));
+const benchmarks={
+  schedule:['Schedules','A group counts only if all 12 answers are correct.'],
+  multiwoz:['MultiWOZ','Percentage of dialogue questions answered correctly.'],
+  copa:['COPA','External control. Each cause-and-effect question counts separately.']
+};
+function panel(r) {
+  if(r.split==='train'||r.split==='training')return 'training';
+  if(r.split==='test'||(r.benchmark==='copa'&&r.split==='validation'))return 'final';
+  return 'development';
+}
+function sizeLabel(r) {
+  if(!Number.isInteger(r.n)||r.n<=0)return 'Size unavailable';
+  if(r.benchmark==='schedule'){
+    if(r.n%12!==0)return 'Incomplete groups';
+    return (r.n/12).toLocaleString()+(r.n===12?' group':' groups');
+  }
+  return r.n.toLocaleString()+(r.n===1?' question':' questions');
+}
+function sortMethods(a,b){
+  const order=$('sort').value;
+  if(order!=='name'){
+    if(num(a.score)!==num(b.score))return num(a.score)?-1:1;
+    if(a.score!==b.score&&num(a.score))return (order==='low'?1:-1)*(a.score-b.score);
+  }
+  return methodName(a.method).localeCompare(methodName(b.method));
+}
+function comparison(r,baseline){
+  if(r.method==='sft')return node('td','Baseline','baseline');
+  if(!baseline||!num(r.score)||!num(baseline.score)||!num(r.seed)||!num(r.n)){
+    const cell=node('td','—','same');
+    cell.title='No matching SFT result';
+    return cell;
+  }
+  const diff=(r.score-baseline.score)*100;
+  const signed=(diff>0?'+':'')+diff.toFixed(1);
+  const cell=node('td',signed+' pp',diff>0?'gain':diff<0?'drop':'same');
+  cell.title=signed+' percentage points vs SFT';
+  return cell;
+}
+function scoreTable(rows){
+  const r=rows[0],table=node('table');
+  const [label,meaning]=Object.hasOwn(benchmarks,r.benchmark)?benchmarks[r.benchmark]:[r.benchmark||'Other',''];
+  const title=node('div',null,'row');
+  title.append(node('strong',label),node('span',[r.split,sizeLabel(r),'seed '+(r.seed??'—')].join(' · '),'small'));
+  table.createCaption().append(title,node('div',meaning,'criterion'));
+  const head=table.createTHead().insertRow(),body=table.createTBody();
+  for(const name of ['Method','Score','vs SFT']){
+    const th=node('th',name);
+    th.scope='col';
+    head.append(th);
+  }
+  const baseline=rows.find(row=>row.method==='sft');
+  for(const row of rows.sort(sortMethods)){
+    const tr=body.insertRow(),name=node('th',methodName(row.method));
+    name.scope='row';
+    if(row.method==='sft')tr.className='baseline';
+    const cell=node('td',num(row.score)?value(100*row.score,'%',1):'—','pct');
+    if(num(row.score)){
+      const total=row.benchmark==='schedule'?row.n/12:row.n;
+      const hits=Math.round(row.score*total);
+      if(Number.isInteger(total)&&total>0&&Math.abs(hits-row.score*total)<1e-7){
+        const count=node('span',hits+' / '+total,'correct');
+        count.title=hits+' correct out of '+sizeLabel(row);
+        name.append(' ',count);
+      }
+      const track=node('i'),fill=node('b');
+      track.setAttribute('aria-hidden','true');
+      fill.style.width=Math.max(0,Math.min(100,row.score*100))+'%';
+      track.append(fill);
+      cell.append(track);
     }
-    $('scores').replaceChildren(table);
-  } else $('scores').replaceChildren(node('p','No benchmark scores reported yet.','empty'));
+    tr.append(name,cell,comparison(row,baseline));
+  }
+  return table;
+}
+let selectedPanel=false;
+function scoreboard(){
+  const results=Array.isArray(data.results)?data.results.filter(Boolean):[];
+  if(!selectedPanel){
+    $('set').value=results.some(r=>panel(r)==='final')?'final':'development';
+  }
+  const which=$('set').value;
+  $('panelHint').textContent={
+    development:'Validation results guide training decisions.',
+    final:'Test results and COPA validation, the external control.',
+    training:'These examples were used during training.'
+  }[which];
+  // Only compare methods within the same split, task, seed and evaluation size.
+  const groups=new Map();
+  for(const r of results){
+    if(panel(r)!==which)continue;
+    const key=JSON.stringify([r.benchmark,r.split,r.seed,r.n]);
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(r);
+  }
+  const rank=Object.keys(benchmarks);
+  const tables=[...groups.values()].sort(([a],[b])=>
+    rank.indexOf(a.benchmark)-rank.indexOf(b.benchmark)||a.seed-b.seed);
+  $('scores').replaceChildren(...tables.map(scoreTable));
+  if(!groups.size)$('scores').append(node('p','No '+which+' scores reported yet.','empty'));
+}
+$('set').onchange=()=>{selectedPanel=true;scoreboard();$('scores').scrollTop=0};
+$('sort').onchange=scoreboard;
+function renderActivity(){
+  const events=Array.isArray(data.events)?data.events.filter(Boolean):[];
   $('events').replaceChildren(...events.sort((a,b)=>(ts(b.time)||0)-(ts(a.time)||0)).map(e=>{
     const html=node('div',null,'event');
     html.append(node('time',local(e.time)),node('span',e.text||'—'));
@@ -515,8 +707,9 @@ function refresh(rebuild=false){
     if(focusIndex>=0)$('stations').children[crew.findIndex(a=>a.id===focused)]?.focus({preventScroll:true});
   }
   hardware(s);
-  const historyKey=JSON.stringify([data.results,data.events]);
-  if(historyKey!==refresh.last){history();refresh.last=historyKey}
+  const scoreKey=JSON.stringify(data.results||[]),eventKey=JSON.stringify(data.events||[]);
+  if(scoreKey!==refresh.scores){scoreboard();refresh.scores=scoreKey}
+  if(eventKey!==refresh.events){renderActivity();refresh.events=eventKey}
   draw();
 }
 let fetching=false;
