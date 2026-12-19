@@ -49,6 +49,13 @@ section,aside{background:var(--panel);border:1px solid var(--stroke);border-radi
 #details{min-width:0;overflow-wrap:anywhere}
 #role{color:var(--low);font-size:14px}
 #task{color:#d7dbef;font-size:14px;margin-top:4px}
+#summary{padding:12px 20px 17px;border-top:1px solid var(--stroke);background:#11152a}
+#summary>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:12px;margin-top:8px}
+#summary article{border-left:2px solid var(--violet);padding-left:10px}
+#summary article span{display:block;font:12px/1.5 var(--mono);color:var(--low)}
+#summary output{font:700 21px/1.45 var(--mono)}
+#summary small{font:12px var(--mono);margin-left:10px;white-space:nowrap}
+@media(max-width:420px){#summary article span{display:inline-block;margin-right:10px}#summary output{font-size:16px}}
 .pair{flex-wrap:wrap;gap:4px 12px}
 aside{display:flex;flex-direction:column}
 #hardware{background:#10122a;overflow:hidden;display:flex;align-items:center;max-height:175px}
@@ -189,6 +196,7 @@ footer{padding-top:20px}
 <p id="task"></p>
 </div>
 </div>
+<div id="summary" hidden aria-label="Average accuracy over three training seeds"></div>
 </section>
 <aside aria-labelledby="serverTitle">
 <div class="heading"><h2 id="serverTitle"><svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><path d="M1 2h16v6H1zm2 2v2h2V4zm-2 6h16v6H1zm2 2v2h2v-2z" fill-rule="evenodd"/></svg>Server room</h2>
@@ -443,7 +451,8 @@ function caption(el,txt,tint){
   el.style.setProperty('--tint',tint||colors.unknown);
 }
 function layout(){
-  cols=$('floor').clientWidth<510?3:(crew.length>8?5:4);
+  const width=$('floor').clientWidth;
+  cols=width<510?3:crew.length>10?(width>=670?6:4):crew.length>8?5:4;
   rows=Math.ceil(Math.max(8,crew.length)/cols);
   cell=cols===3?78:88;w=cell*cols+20;h=64+rows*83;
   const canvas=$('lab');
@@ -451,7 +460,8 @@ function layout(){
   canvas.width=fixed.width=w;canvas.height=fixed.height=h;
   ctx=fixed.getContext('2d');environment();
   desks=Array.from({length:Math.max(8,crew.length)},(_,i)=>({
-    x:10+(i%cols+.5)*cell, y:74+83*Math.floor(i/cols)
+    x:10+(i%cols+.5+(i>=cols*(rows-1)?(cols*rows-Math.max(8,crew.length))/2:0))*cell,
+    y:74+83*Math.floor(i/cols)
   }));
   const buttons=crew.map((a,i)=>{
     const {x,y}=desks[i], b=node('button',null,'desk');
@@ -681,6 +691,27 @@ function scoreTable(rows){
   }
   return table;
 }
+function overview(tables,which){
+  const container=$('summary'),cards=node('div');
+  const titles={schedule:'Complete schedules',multiwoz:'Adapted MultiWOZ',copa:'COPA validation'};
+  for(const [key,title] of Object.entries(titles)){
+    const pairs=[17,42,73].map(seed=>{
+      const rows=tables.find(t=>t[0].benchmark===key&&t[0].seed===seed);
+      return ['delta','sft'].map(m=>rows?.find(r=>r.method===m)?.score);
+    });
+    if(!pairs.flat().every(num))continue;
+    const [score,baseline]=[0,1].map(i=>100*pairs.reduce((sum,p)=>sum+p[i],0)/pairs.length);
+    const diff=score-baseline;
+    const card=node('article'),difference=node('small',(diff>0?'+':'')+diff.toFixed(1)+' pp',
+      diff>0?'gain':diff<0?'drop':'same');
+    card.append(node('span',title),node('output',score.toFixed(1)+'%'),difference,
+      node('span','Answer-only '+baseline.toFixed(1)+'%'));
+    cards.append(card);
+  }
+  container.hidden=!cards.childElementCount;
+  container.replaceChildren(node('strong','DeltaKD · '+(which==='final'?'Final':'Development')+
+    ' · Mean of 3 runs','small'),cards);
+}
 let selectedPanel=false;
 function scoreboard(){
   const results=Array.isArray(data.results)?data.results.filter(Boolean):[];
@@ -704,6 +735,7 @@ function scoreboard(){
   const rank=Object.keys(benchmarks);
   const tables=[...groups.values()].sort(([a],[b])=>
     rank.indexOf(a.benchmark)-rank.indexOf(b.benchmark)||a.seed-b.seed);
+  overview(tables,which);
   $('scores').replaceChildren(...tables.map(scoreTable));
   if(!groups.size)$('scores').append(node('p','No '+which+' scores reported yet.','empty'));
 }
