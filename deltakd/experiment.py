@@ -26,8 +26,9 @@ REV = {
     TEACHER: "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e",
     STUDENT: "c1899de289a04d12100db370d81485cdf75e47ca",
 }
+ROBUST = ("plain", "mirror", "consistency", "bridge", "permuted")
 METHODS = ("teacher", "base", "sft", "delta", "features", "distances", "labels",
-           "soft", "shuffled", "worst", "focused")
+           "soft", "shuffled", "worst", "focused") + ROBUST
 ORDER = [("linked", "keep"), ("linked", "move"), ("fixed", "keep"), ("fixed", "move")]
 
 
@@ -91,6 +92,62 @@ def gap(ds):
     return ds[:, 0] - ds[:, 1]
 
 
+def relative_effect(h):
+    """Rule interaction relative to edit energy, one scalar per quartet.
+
+    Compute both differences in each model's own space. A perfectly constant
+    representation has zero effect, with a finite gradient at the origin.
+    """
+    unit = F.normalize(h.float(), dim=-1).reshape(-1, 2, 2, h.shape[-1])
+    shifts = unit[:, :, 1] - unit[:, :, 0]
+    numerator = torch.linalg.vector_norm(shifts[:, 0] - shifts[:, 1], dim=-1)
+    return numerator / (shifts.square().sum(dim=(1, 2)) + 1e-8).sqrt()
+
+
+def aligned_js(scores):
+    """Compare semantically identical choices after undoing the second swap."""
+    pairs = scores.float().reshape(-1, 2, 4, 2)
+    first = F.log_softmax(pairs[:, 0] / 2, dim=-1)
+    second = F.log_softmax(pairs[:, 1].flip(-1) / 2, dim=-1)
+    center = torch.logaddexp(first, second) - math.log(2)
+    # Symmetric Jensen-Shannon divergence with temperature squared (T=2).
+    terms = first.exp() * (first - center) + second.exp() * (second - center)
+    return 2 * terms.sum(-1).mean()
+
+
+def paired_blocks(rows, mirror):
+    quart = list(quartets(rows))
+    if len(quart) % 2:
+        raise ValueError("Unmatched quartet")
+    for left, right in zip(quart[::2], quart[1::2]):
+        for i, j in zip(left, right):
+            a, b = rows[i], rows[j]
+            if (a["family"] == b["family"] or
+                    any(a[k] != b[k] for k in ("pair_id", "field", "action", "rule", "original",
+                                                "changed", "offset_minutes")) or
+                    a["options"] != (b["options"][::-1] if mirror else b["options"]) or
+                    (a["gold"] != b["gold"]) != mirror):
+                raise ValueError("Incorrectly matched training views")
+        yield left + right
+
+
+def shuffle_pairs(rows, blocks, seed):
+    strata = {}
+    for i, block in enumerate(blocks):
+        a, b = rows[block[0]], rows[block[4]]
+        key = a["field"], a["family"], b["family"], a["options"].index(a["original"])
+        strata.setdefault(key, []).append(i)
+    permutation = list(range(len(blocks)))
+    rng = random.Random(seed)
+    for members in strata.values():
+        if len(members) < 2:
+            raise ValueError("Cannot shuffle singleton paired stratum")
+        rng.shuffle(members)
+        for a, b in zip(members, members[1:] + members[:1]):
+            permutation[a] = b
+    return permutation
+
+
 def encode(tokenizer, rows):
     messages = [[{"role": "user", "content": r["prompt"]}] for r in rows]
     texts = tokenizer.apply_chat_template(
@@ -150,15 +207,17 @@ def cache_teacher(args, train, vectors, scores):
     if not torch.isfinite(vectors).all():
         raise FloatingPointError("Non-finite teacher states")
     ds = distances(vectors)
+    ratios = relative_effect(vectors)
     payload = {"hash": fingerprint(train), "revision": REV[TEACHER], "layer": args.layer,
-               "features": vectors, "distances": ds, "logits": scores}
+               "features": vectors, "distances": ds, "logits": scores, "relative": ratios}
     torch.save(payload, args.output / "teacher.pt")
     torch.save(payload, args.cache / f"teacher-{args.layer}.pt")
     for i, idx in enumerate(quartets(train)):
         first = train[idx[0]]
         append(args.output / "signals.jsonl",
                dict(group=first["group"], field=first["field"], linked=ds[i, 0].item(),
-                    fixed=ds[i, 1].item(), delta=gap(ds)[i].item()))
+                    fixed=ds[i, 1].item(), delta=gap(ds)[i].item(),
+                    relative=ratios[i].item()))
 
 
 def load_teacher(args, rows):
@@ -197,7 +256,7 @@ def train_model(args, base, tokenizer, letters, rows, record):
     method = args.method
     if method == "labels":
         target = {"changed": torch.tensor([float(r["changed"]) for r in rows])}
-    elif method in ("sft", "worst"):
+    elif method in ("sft", "worst", "plain", "mirror", "consistency"):
         target = {}
     else:
         target = load_teacher(args, rows)
@@ -234,14 +293,28 @@ def train_model(args, base, tokenizer, letters, rows, record):
         # Shuffling rows or reweighting answers must not weaken the gap penalty.
         x = ds if method == "distances" else gap(ds)
         scale = max(0.01, x.square().mean().sqrt().item())
+    if method in ROBUST:
+        if args.quartets % 2:
+            raise ValueError("Use an even number of quartets for paired training")
+        chunks = list(paired_blocks(rows, method != "plain"))
+        if method in ("bridge", "permuted"):
+            # Match both student views to the same, training-only teacher mean.
+            means = target["relative"].reshape(-1, 2).mean(-1)
+            scale = max(0.1, means.std(unbiased=False).item())
+            if method == "permuted":
+                perm = shuffle_pairs(rows, chunks, args.seed)
+                dump(args.output / "permutation.json", perm)
+                means = means[perm]
+            means = means.cuda()
+    else:
+        chunks = list(quartets(rows))
     record["normalizer"] = scale
     record["params_trained"] = sum(p.numel() for p in trainable)
     optim = torch.optim.AdamW(trainable, lr=args.lr, weight_decay=0.01)
     scaler = torch.amp.GradScaler("cuda", init_scale=256)
     encoded = encode(tokenizer, rows)
-    chunks = list(quartets(rows))
-    batches = math.ceil(len(chunks) / args.quartets)
-    total = args.epochs * batches
+    per_step = args.quartets // 2 if method in ROBUST else args.quartets
+    total = args.epochs * math.ceil(len(chunks) / per_step)
     rng = random.Random(args.seed)
     start = last = time.perf_counter()
     steps = skipped = 0
@@ -249,8 +322,8 @@ def train_model(args, base, tokenizer, letters, rows, record):
     for epoch in range(args.epochs):
         order = list(range(len(chunks)))
         rng.shuffle(order)
-        for i in range(0, len(order), args.quartets):
-            block_ids = order[i:i + args.quartets]
+        for i in range(0, len(order), per_step):
+            block_ids = order[i:i + per_step]
             ids = [j for b in block_ids for j in chunks[b]]
             optim.zero_grad(set_to_none=True)
             logits, h = forward(model, tokenizer, [encoded[j] for j in ids], letters, args.layer)
@@ -262,7 +335,18 @@ def train_model(args, base, tokenizer, letters, rows, record):
                 answer = 0.75 * individual.mean() + 0.25 * individual.max(dim=1).values.mean()
             else:
                 answer = F.cross_entropy(logits, labels)
-            extra = auxiliary(method, h, logits, ids, block_ids, target, projection, scale)
+            components = {}
+            if method in ROBUST:
+                js = kd = h.new_zeros(())
+                if method in ("consistency", "bridge", "permuted"):
+                    js = aligned_js(logits)
+                if method in ("bridge", "permuted"):
+                    expected = means[block_ids].repeat_interleave(2)
+                    kd = F.smooth_l1_loss(relative_effect(h) / scale, expected / scale)
+                extra = 10 * js + kd
+                components = dict(aligned_js=js.item(), relative_loss=kd.item())
+            else:
+                extra = auxiliary(method, h, logits, ids, block_ids, target, projection, scale)
             loss = answer + args.weight * extra
             if not torch.isfinite(loss):
                 raise FloatingPointError(f"Non-finite loss at step {steps}")
@@ -280,7 +364,7 @@ def train_model(args, base, tokenizer, letters, rows, record):
                    dict(step=steps, epoch=epoch + 1, ids=ids, loss=loss.item(), mean_ce=plain_ce.item(),
                         ce=answer.item(), auxiliary=extra.item(), skipped=skipped_step,
                         gradient_norm=norm.item() if torch.isfinite(norm) else None,
-                        lr=args.lr, elapsed_s=time.perf_counter() - start))
+                        lr=args.lr, elapsed_s=time.perf_counter() - start, **components))
             if steps == 1 or steps == total or time.perf_counter() - last >= 10:
                 heartbeat(args, "training", steps, total, loss.item())
                 last = time.perf_counter()
@@ -371,6 +455,7 @@ def parse_args():
     mode.add_argument("--train-suite", nargs="+", choices=METHODS[2:])
     mode.add_argument("--evaluate", nargs="+", metavar="FROZEN_RUN")
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--seeds", nargs="+", type=int, help="Run each training arm for these seeds")
     p.add_argument("--layer", type=int, default=21)
     p.add_argument("--split", nargs="+", default=["validation", "test"])
     p.add_argument("--eval-batch", type=int, default=24)
@@ -391,6 +476,8 @@ def suite(args):
     import gc
     import re
 
+    if args.seeds and not args.train_suite:
+        raise ValueError("--seeds requires --train-suite")
     if args.method:
         return run(args)
     if args.adapter:
@@ -410,8 +497,10 @@ def suite(args):
                 raise ValueError(f"Missing trained adapter: {name}")
             plan.append((name.replace("/", "_"), cfg["method"], cfg["seed"], adapter))
     else:
-        for method in args.train_suite:
-            plan.append((method, method, args.seed, None))
+        for seed in args.seeds or [args.seed]:
+            for method in args.train_suite:
+                name = f"{method}_{seed}" if args.seeds else method
+                plan.append((name, method, seed, None))
     if len({m[0] for m in plan}) != len(plan):
         raise ValueError("Repeated run in suite")
     for name, method, seed, adapter in plan:
