@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from deltakd.robust_data import _render
 from deltakd.robust_inputs import swap
-from deltakd.robust_report import build_report
+from deltakd.robust_report import _decision_checks, build_report
 from deltakd.schedules import generate
 
 
@@ -32,6 +32,21 @@ def questions(n=2, copa=0):
 def predict(row, method, seed, fail=False):
     letter = "AB"[int((row["gold"] == "B") != fail)]
     return dict(row, pred=letter, method=method, seed=seed)
+
+
+class DecisionTests(unittest.TestCase):
+    def test_strict_superiority_and_inclusive_five_point_guard(self):
+        rows = [dict(method="bridge", baseline=baseline, metric=metric, benchmark="schedule",
+                     ci95_low=low, ci95_high=0.1, difference=0.02)
+                for baseline, metric, low in (
+                    ("consistency", "review_pass", 1e-17),
+                    ("permuted", "review_pass", 0.00001),
+                    ("consistency", "linked_move", -0.05),
+                    ("consistency", "fixed_move", -0.05001))]
+        self.assertEqual([r["passed"] for r in _decision_checks(rows[::-1])],
+                         [False, True, True, False])
+        with self.assertRaises(KeyError):
+            _decision_checks(rows[:3])
 
 
 class RobustReportTests(unittest.TestCase):
@@ -62,6 +77,7 @@ class RobustReportTests(unittest.TestCase):
             self.write(method, seed, rows if seed == 42 else rows[::-1],
                        fail=lambda r: method == "consistency" and r.get("reversed", False))
         result = self.report(seeds)
+        self.assertNotIn("decision", result)
         self.assertEqual(len(result["summary"]), 5)
         self.assertEqual(len(result["families"]), 30)
         self.assertEqual(len(result["seeds"]), 15)

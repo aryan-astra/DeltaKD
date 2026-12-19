@@ -323,6 +323,28 @@ def _figure(tables, seeds, output, pilot):
     return True
 
 
+def _decision_checks(contrasts):
+    """Apply the four predeclared lower-bound tests before rounding for display."""
+    rows = {(r["baseline"], r["metric"]): r for r in contrasts
+            if r["method"] == "bridge" and r["benchmark"] == "schedule"}
+    checks = []
+    for baseline, metric, label in (
+        ("consistency", "review_pass", "Complete decisions vs Consistency"),
+        ("permuted", "review_pass", "Complete decisions vs Permuted"),
+        ("consistency", "linked_move", "Required changes vs Consistency"),
+        ("consistency", "fixed_move", "Preservation vs Consistency"),
+    ):
+        row = rows[baseline, metric]
+        # An exactly zero paired mean can acquire a residual through style averaging.
+        lower = row["ci95_low"]
+        strict = metric == "review_pass"
+        passed = lower > 1e-12 if strict else lower >= -0.05 - 1e-12
+        checks.append(dict(comparison=label, difference=row["difference"], ci95_low=lower,
+                           ci95_high=row["ci95_high"], rule="> 0" if strict else "≥ −0.05",
+                           passed=passed))
+    return checks
+
+
 def _markdown(tables, seeds, draws, plotted, pilot):
     arms = tables["summary"]
     contrasts = [r for r in tables["contrasts"] if r["metric"] == "review_pass"]
@@ -374,6 +396,21 @@ def _markdown(tables, seeds, draws, plotted, pilot):
             lines.append(f"| {_label(row)} | {row['scope']} | "
                          f"{_interval(row, 'difference', True)} | {values} |")
         lines.append("")
+    if "decision" in tables:
+        checks = tables["decision"]
+        outcome = ("All four conditions passed." if all(r["passed"] for r in checks)
+                   else "The evidence does not meet the full criteria for a matched teacher gain.")
+        lines.extend(["## Is there evidence for the matched teacher signal?", "",
+                      f"**{outcome}** All four conditions are required. Differences are Bridge "
+                      "minus the named comparison in percentage points. The decision uses the "
+                      "unrounded lower bound of the paired 95% interval.", "",
+                      "| Comparison | Mean [95% interval] | Required lower bound | Passed |",
+                      "|:--|--:|--:|--:|"])
+        for row in checks:
+            bound = "> 0" if row["rule"] == "> 0" else "≥ −5"
+            lines.append(f"| {row['comparison']} | {_interval(row, 'difference', True)} "
+                         f"| {bound} | {'Yes' if row['passed'] else 'No'} |")
+        lines.append("")
     if "copa" in tables:
         lines.extend(["## COPA validation", "",
                       "The [100-item validation check](copa.csv) measures cause-and-effect choices "
@@ -408,6 +445,8 @@ def build_report(source, output, *, seeds=_SEEDS, expected=64, draws=10000):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     pilot = tuple(methods) != _METHODS or seeds != _SEEDS
+    if not pilot and len(pairs) == 64 and draws == 10000:
+        tables["decision"] = _decision_checks(tables["contrasts"])
     for name, rows in tables.items():
         columns = rows[0].keys() if rows else (
             "benchmark", "metric", "method", "baseline", "scope", "units", "method_score",
