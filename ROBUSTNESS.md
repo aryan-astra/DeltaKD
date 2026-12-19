@@ -80,6 +80,10 @@ We fixed this check during development, before scoring the 15 frozen adapters or
 - Compare each method with the unadapted student and compare Bridge with Consistency. Bootstrap entire pairs across fixed seeds. This analysis measures retention on a different task. It is an adapted subset of public data and supplies no official test or leaderboard score.
 - The adapted input has SHA-256 `052c740172cc2a611d4f150d4eb733c191275ce7a7118cced0a4153aa8c40df7`.
 
+## Exploratory position correction
+
+This analysis was added after the first validation runs and fixed before held-out scoring. It leaves the primary comparison unchanged. For each checkpoint, fit a single offset to the A-minus-B logit difference on the 128 validation review choices. Minimize mean binary cross-entropy plus 0.005 times the squared offset. Freeze these offsets, the validation data digests and the adapter digests. Apply the correction without a second model call. Compare with the original scores and a separate two-pass diagnostic that subtracts the reversed-order margin from the original margin. The diagnostic costs two calls per question and uses the original order for ties.
+
 ## Reproduction
 
 Use the environment setup in the [runbook](RUNBOOK.md). The COPA preparation command below is needed only if the verified file is absent. A clean reproduction needs a fresh output directory and a single available Colab GPU. The new training and held-out rows are separate files. The local driver sends just the requested file and the experiment code. Repeated names are refused. Stop on any error and check the transfer receipt before retrying.
@@ -99,9 +103,11 @@ uv run --no-sync python scripts/colab.py --session deltakd-robust --robust --tim
 uv run --no-sync python scripts/colab.py --session deltakd-robust --robust --timeout 3200 --name fit17 --data artifacts/robust/data/mirrored.jsonl -- --train-suite mirror consistency bridge permuted --seed 17 --quartets 4 --eval-batch 48
 uv run --no-sync python scripts/colab.py --session deltakd-robust --robust --timeout 3200 --name fit73 --data artifacts/robust/data/mirrored.jsonl -- --train-suite mirror consistency bridge permuted --seed 73 --quartets 4 --eval-batch 48
 uv run --no-sync python -m deltakd.robust_audit
+uv run --no-sync python -m deltakd.calibration
 uv run --no-sync python scripts/colab.py --session deltakd-robust --robust --timeout 3200 --name final --data artifacts/robust/data/heldout.jsonl -- --evaluate plain/plain_17 fit17/mirror fit17/consistency fit17/bridge fit17/permuted plain/plain_42 fit42/mirror fit42/consistency fit42/bridge fit42/permuted plain/plain_73 fit73/mirror fit73/consistency fit73/bridge fit73/permuted --eval-batch 48
 uv run --no-sync python -m deltakd.robust_audit --final
 uv run --no-sync python -m deltakd.robust_report
+uv run --no-sync python -m deltakd.calibration --final
 uv run --no-sync python -m deltakd.curves --input artifacts/robust/results --output artifacts/robust/report
 uv run --no-sync python scripts/colab.py --session deltakd-robust --transfer --timeout 3200 --name base --data artifacts/transfer/data/balanced.jsonl -- --method base --eval-batch 48
 uv run --no-sync python scripts/colab.py --session deltakd-robust --transfer --timeout 3200 --name transfer --data artifacts/transfer/data/balanced.jsonl -- --evaluate plain/plain_17 fit17/mirror fit17/consistency fit17/bridge fit17/permuted plain/plain_42 fit42/mirror fit42/consistency fit42/bridge fit42/permuted plain/plain_73 fit73/mirror fit73/consistency fit73/bridge fit73/permuted --eval-batch 48
