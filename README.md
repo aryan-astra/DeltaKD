@@ -4,7 +4,7 @@
 
 **Feature-Aligned Knowledge Distillation for Efficient Instruction-Tuned Large Language Models**
 
-[Research question](#research-question) · [Method](#method) · [Related work](#related-work) · [Evaluation](#evaluation) · [Run the pilot](RUNBOOK.md) · [Study protocol](PROTOCOL.md)
+[Research question](#research-question) · [Method](#method) · [Related work](#related-work) · [Evaluation](#evaluation) · [Run the pilot](RUNBOOK.md) · [Robustness study](ROBUSTNESS.md)
 
 </div>
 
@@ -102,6 +102,8 @@ The teacher processes the training prompts once. The student then trains on the 
 
 ## Evaluation
 
+### Original pilot
+
 **Primary outcome** · A schedule group passes only if all 12 choices are correct. The test uses 80 unseen groups. We also measure individual accuracy, missed changes and unnecessary edits. The [protocol](PROTOCOL.md) documents the earlier prompt failure, the corrected shuffled comparison and the limits of this task.
 
 | Comparison | What it tests | Seeds |
@@ -116,7 +118,15 @@ The teacher processes the training prompts once. The student then trains on the 
 
 The original teacher and untuned student provide reference scores. Only the first comparison on controlled schedules is primary. The [paired analysis](deltakd/primary.py) averages differences across seeds 17, 42 and 73. It resamples the same groups across seeds 10,000 times. Its intervals describe uncertainty over examples conditional on the three training runs.
 
+### Robustness study
+
+An earlier dataset let a simple rule distinguish the two policies by sentence length. The [follow-up experiment](ROBUSTNESS.md) matches rule lengths, changes the phrasing and reverses the answer choices. For each wording, the model must get all four review decisions right in both answer orders.
+
+We compare five training methods on 64 new schedules across three seeds. The key comparison isolates what the teacher adds to a student already trained to agree across wordings. A second control deliberately assigns each example a different teacher signal. The [analysis](deltakd/robust_report.py) reports separate scores for changing the right value and leaving a fixed value alone.
+
 ### External checks
+
+- **[Balanced COPA](https://huggingface.co/datasets/pkavumba/balanced-copa)** · We reserve 399 pairs from the public training split for a [separate check](deltakd/transfer_report.py) against the untuned student. A pair passes only when the model solves both cause-and-effect questions. This adapted score is specific to the study.
 
 - **[MultiWOZ 2.4](https://aclanthology.org/2022.sigdial-1.34/)** · The [adapted test](deltakd/multiwoz.py) uses 128 choices across 115 dialogues. Half require replacing a field, half preserving it. The score measures field selection. Full dialogue-state tracking requires a different evaluation.
 - **[SuperGLUE COPA](https://super.gluebenchmark.com/tasks)** · The [loader](deltakd/copa.py) verifies the source archive and keeps all 100 labeled validation questions in their original answer order. This checks cause-and-effect choices after fine-tuning. It yields a public validation score only.
