@@ -104,8 +104,9 @@ if output.exists() or archive.exists():
 previous = sys.argv, Path.cwd()
 try:
     os.chdir(base)
+    cache = "probe-cache" if job.get("probe") else "cache"
     sys.argv = [str(code), "--data", str(data), "--output", str(output),
-                "--cache", str(base / "deltakd/cache"), "--session", job["session"], *job["args"]]
+                "--cache", str(base / "deltakd" / cache), "--session", job["session"], *job["args"]]
     try:
         runpy.run_path(str(code), run_name="__main__")
     except SystemExit as exc:
@@ -163,6 +164,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=1700)
     parser.add_argument("--fetch-only", action="store_true")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--probe", action="store_true",
+                       help="Isolate diagnostic model and teacher passes, including remote cache")
     study.add_argument("--transfer", action="store_true",
                        help="Keep the external contrast benchmark in its own tree")
     study.add_argument("--robust", action="store_true",
@@ -190,7 +193,8 @@ def main():
         ):
             parser.error("Reserved path or credential argument")
 
-    folder_name = next((key for key in ("paired", "robust", "transfer") if getattr(opt, key)), None)
+    folder_name = next((key for key in ("paired", "robust", "transfer", "probe")
+                        if getattr(opt, key)), None)
     folder = ROOT / "artifacts" / (folder_name or "")
     results = folder / "results" if folder_name else RESULTS
     transport = folder / "transport" if folder_name else TRANSPORT
@@ -215,6 +219,8 @@ def main():
             "data_sha256": digest(opt.data),
             "args": args,
         }
+        if opt.probe:
+            job["probe"] = True
         with manifest.open("x", encoding="utf-8") as f:
             json.dump(job, f, indent=2)
     uid = job["id"]

@@ -11,6 +11,23 @@ from scripts import colab
 
 
 class TransportTests(unittest.TestCase):
+    def test_probe_records_isolated_cache_before_upload(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            data = root / "input.jsonl"
+            data.write_text("{}\n")
+            argv = ["colab.py", "--probe", "--session", "test", "--name", "swapped",
+                    "--data", str(data), "--", "--method", "teacher"]
+            with (patch.object(colab, "ROOT", root), patch("sys.argv", argv),
+                  patch("sys.stdout", io.StringIO()),
+                  patch.object(colab.subprocess, "run", side_effect=OSError("offline"))):
+                with self.assertRaisesRegex(OSError, "offline"):
+                    colab.main()
+            job = json.loads((root / "artifacts/probe/transport/swapped.json").read_text())
+            self.assertTrue(job["probe"])
+            self.assertEqual(job["args"], ["--method", "teacher"])
+            self.assertFalse((root / "artifacts/robust").exists())
+
     def test_before_heartbeat_is_retryable(self):
         with patch.object(colab.subprocess, "Popen") as popen, patch("sys.stdout", io.StringIO()):
             proc = popen.return_value.__enter__.return_value
