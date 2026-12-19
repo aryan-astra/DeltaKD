@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import zipfile
 
 
@@ -32,6 +33,7 @@ SENSITIVE = re.compile(
 def stream_execution(command, timeout, log):
     """Forward progress while keeping authentication material out of run logs."""
     marker = ""
+    started = False
     with subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace",
@@ -44,6 +46,7 @@ def stream_execution(command, timeout, log):
                 if SENSITIVE.search(line):
                     line = "[redacted]"
                 if "DKMETRIC " in line:
+                    started = True
                     payload = line.split("DKMETRIC ", 1)[1].lstrip()
                     try:
                         event, _ = json.JSONDecoder().raw_decode(payload)
@@ -56,6 +59,15 @@ def stream_execution(command, timeout, log):
                                 print(json.dumps(event), file=stream, flush=True)
                 print(line, flush=True)
                 print(line, file=log, flush=True)
+                if "RuntimeError: Connection was lost." in line:
+                    # Some Windows clients hang on exit when their websocket closes.
+                    # Stop this child only. Never replay an experiment with any progress.
+                    if proc.poll() is None:
+                        proc.kill()
+                    proc.wait()
+                    if not started and not marker:
+                        raise ConnectionError("CLI lost its connection before the first metric")
+                    raise RuntimeError("Connection lost after progress. Check --fetch-only.")
                 if "DELTAKD_DONE " in line:
                     marker = line
             return proc.wait(), marker
@@ -203,7 +215,15 @@ def main():
         marker = ""
         with log.open("a", encoding="utf-8") as f:
             if action == "exec":
-                status, marker = stream_execution(command, opt.timeout, f)
+                for attempt in range(3):
+                    try:
+                        status, marker = stream_execution(command, opt.timeout, f)
+                        break
+                    except ConnectionError:
+                        if attempt == 2:
+                            raise
+                        print("Reconnecting before first heartbeat", file=f, flush=True)
+                        time.sleep(3 * (attempt + 1))
             else:
                 status = subprocess.run(
                     command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1800

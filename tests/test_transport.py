@@ -1,0 +1,52 @@
+"""Offline regression tests for Colab transport failures observed during the pilot."""
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts import colab
+
+
+class TransportTests(unittest.TestCase):
+    def test_before_heartbeat_is_retryable(self):
+        with patch.object(colab.subprocess, "Popen") as popen, patch("sys.stdout", io.StringIO()):
+            proc = popen.return_value.__enter__.return_value
+            proc.stdout = ["RuntimeError: Connection was lost.\n"]
+            with self.assertRaises(ConnectionError):
+                colab.stream_execution(["colab"], 2, io.StringIO())
+            proc.wait.assert_called_once()
+
+    def test_after_heartbeat_never_replay(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "heartbeat.jsonl"
+            log = io.StringIO()
+            with (patch.object(colab.subprocess, "Popen") as popen,
+                  patch.object(colab, "TELEMETRY", path), patch("sys.stdout", io.StringIO())):
+                proc = popen.return_value.__enter__.return_value
+                proc.stdout = ['DKMETRIC {"step": 1}\n', "Bearer OMITME\n",
+                               "RuntimeError: Connection was lost.\n"]
+                with self.assertRaisesRegex(RuntimeError, "after progress"):
+                    colab.stream_execution(["colab"], 2, log)
+            self.assertNotIn("OMITME", log.getvalue())
+            self.assertEqual(json.loads(path.read_text()), {"step": 1})
+
+    def test_reject_traversal_and_mismatched_receipts(self):
+        with tempfile.TemporaryDirectory() as d:
+            archive, out = Path(d) / "run.zip", Path(d) / "run"
+            for bad in ("../x", "/absolute", "data\\x", "CON.txt", "a/../b", "not-the-run"):
+                with zipfile.ZipFile(archive, "w") as z:
+                    z.writestr("colab_run.json", '{"id":"other"}')
+                    z.writestr(bad, "bad")
+                with self.assertRaises(ValueError):
+                    colab.unpack(archive, out, {"id": "expected"})
+                self.assertFalse(out.exists())
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("colab_run.json", '{"id":"expected"}')
+                z.writestr("adapter/weights.txt", "test")
+            colab.unpack(archive, out, {"id": "expected"})
+            self.assertEqual((out / "adapter/weights.txt").read_text(), "test")
+            with self.assertRaises(FileExistsError):
+                colab.unpack(archive, out, {"id": "expected"})
