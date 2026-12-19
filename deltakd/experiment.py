@@ -26,7 +26,7 @@ REV = {
     TEACHER: "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e",
     STUDENT: "c1899de289a04d12100db370d81485cdf75e47ca",
 }
-METHODS = ("teacher", "base", "sft", "delta", "features", "distances", "labels", "soft")
+METHODS = ("teacher", "base", "sft", "delta", "features", "distances", "labels", "soft", "shuffled")
 ORDER = [("linked", "keep"), ("linked", "move"), ("fixed", "keep"), ("fixed", "move")]
 
 
@@ -130,7 +130,7 @@ def evaluate(args, model, tokenizer, letter_ids, rows, encoded, capture=False):
                 vectors = torch.empty(n, h.shape[1])
             vectors[idx] = h.cpu()
         if time.perf_counter() - last > 12:
-            heartbeat(args, "evaluating", i + len(idx), n)
+            heartbeat(args, "teacher extraction" if capture else "evaluating", i + len(idx), n)
             last = time.perf_counter()
     seconds = elapsed(start)
     if not torch.isfinite(scores).all():
@@ -183,7 +183,7 @@ def auxiliary(method, h, scores, ids, blocks, target, projection, scale):
             projection(h).flatten(), target["changed"][ids].cuda())
     teacher = target["distances"][blocks].cuda()
     student = distances(h)
-    if method == "delta":
+    if method in ("delta", "shuffled"):
         return F.mse_loss(gap(student) / scale, gap(teacher) / scale)
     if method == "distances":
         return F.mse_loss(student / scale, teacher / scale)
@@ -212,7 +212,22 @@ def train_model(args, base, tokenizer, letters, rows, record):
         trainable.extend(projection.parameters())
     # Set scale entirely on training signals. Never fit a normalizer to held-out prompts.
     scale = 1.0
-    if method in ("delta", "distances"):
+    if method == "shuffled":
+        # A no-fixed-point control preserves field and wording distributions.
+        index = {}
+        for j, row in enumerate(rows[::4]):
+            index.setdefault((row["field"], row["family"]), []).append(j)
+        perm = list(range(len(rows) // 4))
+        control = random.Random(args.seed)
+        for values in index.values():
+            if len(values) < 2:
+                raise ValueError("Cannot permute a singleton stratum")
+            control.shuffle(values)
+            for a, b in zip(values, values[1:] + values[:1]):
+                perm[a] = b
+        target["distances"] = target["distances"][perm]
+        dump(args.output / "permutation.json", perm)
+    if method in ("delta", "distances", "shuffled"):
         ds = target["distances"]
         x = gap(ds) if method == "delta" else ds
         scale = max(0.01, x.square().mean().sqrt().item())
@@ -312,6 +327,8 @@ def run(args):
     record["load_s"] = elapsed(start)
     if args.adapter:
         from peft import PeftModel
+        record["adapter_sha256"] = hashlib.sha256(
+            (args.adapter / "adapter_model.safetensors").read_bytes()).hexdigest()
         model = PeftModel.from_pretrained(model, str(args.adapter), is_trainable=False)
     if train and args.method == "teacher":
         heartbeat(args, "teacher extraction", 0, len(train))
@@ -336,7 +353,10 @@ def parse_args():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--cache", type=Path, required=True)
     p.add_argument("--session", default="deltakd-pilot")
-    p.add_argument("--method", choices=METHODS, required=True)
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--method", choices=METHODS)
+    mode.add_argument("--train-suite", nargs="+", choices=METHODS[2:])
+    mode.add_argument("--evaluate", nargs="+", metavar="FROZEN_RUN")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--layer", type=int, default=21)
     p.add_argument("--split", nargs="+", default=["validation", "test"])
@@ -349,5 +369,45 @@ def parse_args():
     return p.parse_args()
 
 
+def suite(args):
+    """Run independent arms sequentially, or score previously frozen adapters.
+
+    Each subdirectory contains its own complete provenance. Inference never
+    reloads teacher targets. Weight files are identified by digest and parent.
+    """
+    import gc
+    import re
+
+    if args.method:
+        return run(args)
+    if args.adapter:
+        raise ValueError("Supply adapter names through --evaluate instead")
+    plan = []
+    if args.evaluate:
+        for name in args.evaluate:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:/[A-Za-z0-9][A-Za-z0-9_-]{0,63})?", name):
+                raise ValueError("Expected a run name")
+            parent = args.output.parent / name
+            meta = json.loads((parent / "manifest.json").read_text())
+            cfg = meta["config"]
+            if not meta.get("completed") or cfg.get("adapter"):
+                raise ValueError(f"Invalid source for {name}")
+            adapter = None if cfg["method"] in ("base", "teacher") else parent / "adapter"
+            if adapter and not (adapter / "adapter_model.safetensors").is_file():
+                raise ValueError(f"Missing trained adapter: {name}")
+            plan.append((name.replace("/", "_"), cfg["method"], cfg["seed"], adapter))
+    else:
+        for method in args.train_suite:
+            plan.append((method, method, args.seed, None))
+    if len({m[0] for m in plan}) != len(plan):
+        raise ValueError("Repeated run in suite")
+    for name, method, seed, adapter in plan:
+        gc.collect()
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
+        run(argparse.Namespace(**{**vars(args), "output": args.output / name,
+                                  "method": method, "adapter": adapter, "seed": seed}))
+
+
 if __name__ == "__main__":
-    run(parse_args())
+    suite(parse_args())
