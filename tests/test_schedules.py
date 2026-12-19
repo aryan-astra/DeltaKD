@@ -37,6 +37,12 @@ class ScheduleTests(unittest.TestCase):
             self.assertNotIn(before, starts)
             starts.add(before)
             gap = mt[0]["offset_minutes"]
+            for row in group:
+                rule_text = row["prompt"].splitlines()[1]
+                self.assertIn(f"{gap} minutes", rule_text)
+                self.assertIn(before[1], rule_text)
+                self.assertEqual(row["prompt"].splitlines()[4:6],
+                                 [f"A) {row['options'][0]}", f"B) {row['options'][1]}"])
             move = next(v for v in mt[0]["options"] if v != before[0])
             directions.add(move < before[0])
             self.assertEqual(minutes(before[0]) - minutes(before[1]), gap)

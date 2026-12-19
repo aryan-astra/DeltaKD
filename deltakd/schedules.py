@@ -8,28 +8,28 @@ _ROOMS = ("Cedar", "Maple", "Birch", "Willow", "Oak", "Pine", "Elm", "Ash")
 # Each wording family has linked/fixed rules and keep/move requests.
 _FAMILIES = {
     "train": (
-        ("The review is always {gap} minutes before the meeting.",
-         "The review stays at {review} regardless of the meeting.",
+        ("Review was at {review}. Always keep it {gap} minutes before the meeting.",
+         "The original gap was {gap} minutes. Always keep the review at {review}.",
          "Keep the meeting at {start}.", "Move the meeting to {end}."),
-        ("Schedule the review {gap} minutes ahead of the meeting.",
-         "Lock the review at {review} even if the meeting shifts.",
+        ("Keep the {gap} minutes between events even if the review leaves {review}.",
+         "Keep the review at {review} even if the gap changes from {gap} minutes.",
          "Leave the meeting at {start}.", "Reschedule the meeting for {end}."),
     ),
     "validation": (
-        ("The review must precede the meeting by {gap} minutes.",
-         "The review has an independent start time of {review}.",
+        ("The review's {review} start can change. The {gap} minutes of separation cannot.",
+         "The {gap} minutes of separation can change. The review's {review} start cannot.",
          "Retain the {start} meeting time.", "Use {end} as the new meeting time."),
-        ("Maintain a {gap}-minute gap from review start to meeting start.",
-         "The review begins at {review} under all circumstances.",
+        ("Preserve the {gap} minutes between starts rather than the {review} review time.",
+         "Preserve the {review} review time rather than the {gap} minutes between starts.",
          "Stick with {start} for the meeting.", "Switch the meeting to {end}."),
     ),
     "test": (
-        ("Count back {gap} minutes from the meeting to set the review time.",
-         "No meeting change can alter the {review} review time.",
+        ("Binding rule: {gap} minutes before the meeting. Previous review time: {review}.",
+         "Binding rule: review at {review}. Previous gap: {gap} minutes before the meeting.",
          "The meeting should still begin at {start}.",
          "The meeting should now begin at {end}."),
-        ("Whenever the meeting starts, the review starts {gap} minutes earlier.",
-         "Whenever the meeting starts, the review starts at {review}.",
+        ("If the meeting moves, shift the {review} review to stay {gap} minutes earlier.",
+         "If the meeting moves, ignore the old {gap} minutes gap and retain the {review} review.",
          "Confirm the original {start} meeting.", "Shift the meeting start to {end}."),
     ),
 }
@@ -85,7 +85,8 @@ def generate(seed=42, n_train=180, n_val=40, n_test=80) -> list[dict]:
                 if order[field][i]:
                     options.reverse()
                 what = "room" if field == "room" else f"{field} time"
-                question = f"Final {what}? A) {options[0]} B) {options[1]}. Answer A or B."
+                question = (f"What is the final {what}?\nA) {options[0]}\nB) {options[1]}\n"
+                            "Which is correct? Answer A or B only.")
                 for rule, policy in (("linked", linked), ("fixed", fixed)):
                     for action, request in (("keep", keep), ("move", move)):
                         changed = action == "move" and (
