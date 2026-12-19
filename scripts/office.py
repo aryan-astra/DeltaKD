@@ -1,7 +1,7 @@
 """Read-only local DeltaKD dashboard. Only explicitly public fields leave this process."""
 
 import argparse
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -68,17 +68,14 @@ def _records(root, path):
             yield row
 
 
-def _session(root, office):
-    latest = {}
-    for row in _records(root, office / "telemetry.jsonl"):
-        if row.get("status") in ("running", "idle", "offline"):
-            latest = row
-    session = {k: _text(latest.get(k)) for k in ("name", "phase", "method", "sampled_at")}
-    session["status"] = latest.get("status", "offline")
+def _session(row):
+    """Use the same public fields for the latest sample and every historical sample."""
+    session = {k: _text(row.get(k)) for k in ("name", "phase", "method", "sampled_at")}
+    session["status"] = row.get("status", "offline")
     for key in ("step", "total", "loss", "cpu_pct", "ram_used_gib", "ram_total_gib"):
-        session[key] = _number(latest.get(key))
+        session[key] = _number(row.get(key))
     session["gpus"] = []
-    devices = latest.get("gpus")
+    devices = row.get("gpus")
     if isinstance(devices, list):
         for gpu in devices:
             if isinstance(gpu, dict):
@@ -128,8 +125,12 @@ def status(root=ROOT):
         for event in _records(root, office / "events.jsonl")
         if isinstance(event.get("text"), str)
     ]
+    samples = (r for r in _records(root, office / "telemetry.jsonl")
+               if r.get("status") in ("running", "idle", "offline"))
+    history = [_session(row) for row in deque(samples, maxlen=160)]
     return dict(updated_at=datetime.now(timezone.utc).isoformat(), agents=agents,
-                session=_session(root, office), results=_results(root), events=events)
+                session=history[-1] if history else _session({}), history=history,
+                results=_results(root), events=events)
 
 
 def export(destination, root=ROOT):

@@ -28,7 +28,7 @@ class OfficeTest(unittest.TestCase):
         self.assertEqual(data["session"]["status"], "offline")
         self.assertIsNone(data["session"]["loss"])
         self.assertEqual(data["session"]["gpus"], [])
-        for field in ("agents", "events", "results"):
+        for field in ("agents", "events", "results", "history"):
             self.assertEqual(data[field], [])
 
     def test_latest_valid_session_and_only_public_fields(self):
@@ -58,6 +58,26 @@ class OfficeTest(unittest.TestCase):
         self.assertIsNone(data["session"]["cpu_pct"])
         self.assertEqual(data["session"]["gpus"][0]["used_mib"], 432)
 
+    def test_history_is_bounded_chronological_and_keeps_offline_samples(self):
+        samples = [
+            dict(status="running", step=i, loss=1 / (i + 1), name="token=private",
+                 prompt="private", gpus=[dict(name="T4", key="private")])
+            for i in range(161)
+        ]
+        self.write_rows(self.logs / "telemetry.jsonl", samples + [
+            dict(status="offline", loss=None), dict(status="broken"), None,
+        ])
+        data = office.status(self.root)
+        history = data["history"]
+        self.assertEqual(len(history), 160)
+        self.assertEqual([s["step"] for s in history[:-1]], list(range(2, 161)))
+        self.assertEqual(history[0]["loss"], 1 / 3)
+        self.assertNotIn("private", json.dumps(history, allow_nan=False))
+        self.assertEqual(history[-1], data["session"])
+        self.assertEqual(history[-1]["status"], "offline")
+        self.assertIsNone(history[-1]["loss"])
+        self.assertEqual(history[-1]["gpus"], [])
+
     def test_scores_are_grouped_and_only_complete_schedules_count(self):
         folder = self.root / "artifacts" / "results"
         rows = [dict(r, method="delta", seed=7, prompt="private")
@@ -77,6 +97,7 @@ class OfficeTest(unittest.TestCase):
     def test_export_escapes_script_terminator_and_rejects_outside_write(self):
         attack = "</script><script>alert('hello')\u2028</script>"
         self.write_rows(self.logs / "events.jsonl", [dict(text=attack)])
+        self.write_rows(self.logs / "telemetry.jsonl", [dict(status="idle", phase=attack)])
         target = self.root / "artifacts" / "DeltaKD.html"
         office.export(target, self.root)
         html = target.read_text(encoding="utf-8")
@@ -84,6 +105,7 @@ class OfficeTest(unittest.TestCase):
         self.assertNotIn(office.MARKER, html)
         payload = html.split(" = ", 1)[1].removesuffix(";</script>")
         self.assertEqual(json.loads(payload)["events"][0]["text"], attack)
+        self.assertEqual(json.loads(payload)["history"][0]["phase"], attack)
         with self.assertRaises(ValueError):
             office.export("artifacts/../dashboard.html", self.root)
 
@@ -111,6 +133,10 @@ class OfficeTest(unittest.TestCase):
                 code, payload = request("GET", "/status.json?t=1")
                 self.assertEqual(code, 200)
                 self.assertEqual(json.loads(payload)["session"]["status"], "offline")
+                self.write_rows(self.logs / "telemetry.jsonl", [dict(status="running", step=42)])
+                code, payload = request("GET", "/status.json?t=2")
+                self.assertEqual(code, 200)
+                self.assertEqual(json.loads(payload)["history"][0]["step"], 42)
                 for path in ("/../README.md", "/%2e%2e/s", "/artifacts/office/agents.json"):
                     self.assertEqual(request("GET", path)[0], 404)
                 self.assertEqual(request("GET", "/", {"Host": "not-local.invalid"})[0], 403)
