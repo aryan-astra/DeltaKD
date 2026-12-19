@@ -15,10 +15,11 @@ _NAMES = {
     "base": "Untuned", "teacher": "Teacher", "sft": "SFT", "labels": "Change labels",
     "features": "Features", "distances": "Distances", "delta": "DeltaKD",
     "soft": "Soft targets", "shuffled": "Shuffled",
+    "worst": "Hardest answer", "focused": "Hardest answer + Δ",
 }
 _STEP_FIELDS = ("step", "epoch", "elapsed_s", "ce", "auxiliary", "loss", "gradient_norm",
                 "lr", "skipped")
-_STEP_COLUMNS = ("run", "seed", "method", *_STEP_FIELDS, "batch_rows", "ce_mean_10")
+_STEP_COLUMNS = ("run", "seed", "method", *_STEP_FIELDS, "batch_rows", "ce_mean_10", "mean_ce")
 
 
 def _digest(path):
@@ -78,9 +79,10 @@ def _load(path):
     for i, step in enumerate(_jsonl(log), 1):
         if stage != "training" or step["step"] != i or not math.isfinite(step["ce"]):
             raise ValueError(f"Unexpected or corrupt step log for {key['run']}")
-        window.append(step["ce"])
+        window.append(step.get("mean_ce", step["ce"]))
         rows.append({**key, **{field: step.get(field) for field in _STEP_FIELDS},
-                     "batch_rows": len(step["ids"]), "ce_mean_10": fmean(window)})
+                     "batch_rows": len(step["ids"]), "ce_mean_10": fmean(window),
+                     "mean_ce": window[-1]})
     if data.get("steps", len(rows)) != len(rows):
         raise ValueError(f"Step log differs from manifest for {key['run']}")
     fields = ("model", "revision", "gpu", "cuda", "train_rows", "eval_rows", "params_trained",
@@ -124,12 +126,12 @@ def _plot(seed, panels, output):
     fig.text(0.03, 1 - 0.61 / height, "Pale lines show individual batches. "
              "Bold lines show the trailing 10-step mean.", fontsize=10, color=gray)
     fig.text(0.5, 0.1 / height, "Training step", ha="center", fontsize=10, color=gray)
-    ceiling = max(0.01, max(r["ce"] for _, rows in panels for r in rows))
+    ceiling = max(0.01, max(r["mean_ce"] for _, rows in panels for r in rows))
     for ax, (run, rows) in zip(axes.flat, panels):
         x = [r["step"] for r in rows]
         y = [r["ce_mean_10"] for r in rows]
         color = "#07715e" if run["method"] == "delta" else "#26578d"
-        ax.plot(x, [r["ce"] for r in rows], color="#bbcbd9", linewidth=0.95)
+        ax.plot(x, [r["mean_ce"] for r in rows], color="#bbcbd9", linewidth=0.95)
         ax.plot(x, y, color=color, linewidth=2.2)
         ax.scatter(x[-1], y[-1], color=color, s=28, zorder=3)
         name = _NAMES[run["method"]]

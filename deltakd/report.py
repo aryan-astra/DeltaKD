@@ -13,6 +13,8 @@ _NAMES = {"schedule": "Schedules", "multiwoz": "MultiWOZ", "copa": "COPA"}
 _METHODS = {
     "base": "Untuned", "teacher": "Teacher", "sft": "SFT", "labels": "Change labels",
     "features": "Features", "distances": "Distances", "delta": "DeltaKD",
+    "soft": "Soft targets", "shuffled": "Shuffled Δ",
+    "worst": "Hardest answer", "focused": "Hardest + Δ",
 }
 _PAIR_COLUMNS = (
     "benchmark", "split", "seed", "method", "baseline", "primary_metric", "groups",

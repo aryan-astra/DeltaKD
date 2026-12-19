@@ -26,7 +26,8 @@ REV = {
     TEACHER: "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e",
     STUDENT: "c1899de289a04d12100db370d81485cdf75e47ca",
 }
-METHODS = ("teacher", "base", "sft", "delta", "features", "distances", "labels", "soft", "shuffled")
+METHODS = ("teacher", "base", "sft", "delta", "features", "distances", "labels",
+           "soft", "shuffled", "worst", "focused")
 ORDER = [("linked", "keep"), ("linked", "move"), ("fixed", "keep"), ("fixed", "move")]
 
 
@@ -170,7 +171,7 @@ def load_teacher(args, rows):
 
 def auxiliary(method, h, scores, ids, blocks, target, projection, scale):
     """Compute one extra objective. Hard-label CE stays identical across arms."""
-    if method == "sft":
+    if method in ("sft", "worst"):
         return h.new_zeros(())
     if method == "soft":
         t = target["logits"][ids].cuda()
@@ -183,7 +184,7 @@ def auxiliary(method, h, scores, ids, blocks, target, projection, scale):
             projection(h).flatten(), target["changed"][ids].cuda())
     teacher = target["distances"][blocks].cuda()
     student = distances(h)
-    if method in ("delta", "shuffled"):
+    if method in ("delta", "shuffled", "focused"):
         return F.mse_loss(gap(student) / scale, gap(teacher) / scale)
     if method == "distances":
         return F.mse_loss(student / scale, teacher / scale)
@@ -196,7 +197,7 @@ def train_model(args, base, tokenizer, letters, rows, record):
     method = args.method
     if method == "labels":
         target = {"changed": torch.tensor([float(r["changed"]) for r in rows])}
-    elif method == "sft":
+    elif method in ("sft", "worst"):
         target = {}
     else:
         target = load_teacher(args, rows)
@@ -227,7 +228,7 @@ def train_model(args, base, tokenizer, letters, rows, record):
                 perm[a] = b
         target["distances"] = target["distances"][perm]
         dump(args.output / "permutation.json", perm)
-    if method in ("delta", "distances", "shuffled"):
+    if method in ("delta", "distances", "shuffled", "focused"):
         ds = target["distances"]
         x = gap(ds) if method == "delta" else ds
         scale = max(0.01, x.square().mean().sqrt().item())
@@ -252,7 +253,13 @@ def train_model(args, base, tokenizer, letters, rows, record):
             optim.zero_grad(set_to_none=True)
             logits, h = forward(model, tokenizer, [encoded[j] for j in ids], letters, args.layer)
             labels = torch.tensor(["AB".index(rows[j]["gold"]) for j in ids], device="cuda")
-            answer = F.cross_entropy(logits, labels)
+            if method in ("worst", "focused"):
+                # One wrong branch fails the quartet. Test this intervention both
+                # with and without the teacher so the two effects stay separable.
+                individual = F.cross_entropy(logits, labels, reduction="none").view(-1, 4)
+                answer = 0.75 * individual.mean() + 0.25 * individual.max(dim=1).values.mean()
+            else:
+                answer = F.cross_entropy(logits, labels)
             extra = auxiliary(method, h, logits, ids, block_ids, target, projection, scale)
             loss = answer + args.weight * extra
             if not torch.isfinite(loss):
@@ -266,8 +273,9 @@ def train_model(args, base, tokenizer, letters, rows, record):
             skipped_step = scaler.get_scale() < previous_scale
             skipped += int(skipped_step)
             steps += 1
+            plain_ce = individual.mean() if method in ("worst", "focused") else answer
             append(args.output / "steps.jsonl",
-                   dict(step=steps, epoch=epoch + 1, ids=ids, loss=loss.item(),
+                   dict(step=steps, epoch=epoch + 1, ids=ids, loss=loss.item(), mean_ce=plain_ce.item(),
                         ce=answer.item(), auxiliary=extra.item(), skipped=skipped_step,
                         gradient_norm=norm.item() if torch.isfinite(norm) else None,
                         lr=args.lr, elapsed_s=time.perf_counter() - start))
@@ -290,6 +298,9 @@ def run(args):
     args.cache.mkdir(exist_ok=True, parents=True)
     if not torch.cuda.is_available():
         raise RuntimeError("Select a GPU runtime")
+    if min(args.quartets, args.epochs, args.eval_batch, args.lr) <= 0 or args.weight < 0:
+        raise ValueError("Invalid batch, training length or learning parameters")
+    torch.cuda.reset_peak_memory_stats()
     torch.manual_seed(args.seed)
     random.seed(args.seed)
     model_id = TEACHER if args.method == "teacher" else STUDENT
