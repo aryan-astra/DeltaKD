@@ -33,6 +33,12 @@ All fine-tuned students start from the same Qwen3-0.6B checkpoint. Qwen3-1.7B is
 - Exploratory hardest-answer arms replace mean answer loss with 75% mean loss and 25% maximum loss per quartet, averaged over quartets. Compare the same objective with and without DeltaKD.
 - Save every optimizer step, raw A/B logits, normalized probabilities, model revisions, and GPU samples locally. Keep extraction and training time separate. Equal update counts do not imply identical compute or parameter counts.
 
+### Amendment before held-out scoring
+
+Reviewing the validation manifests exposed a scaling error in the original shuffled control. Its loss used the root mean square of both distances (0.02072) where the difference (0.01211) was required. This reduced the effective weight to about 34% of the intended value. We archived that validation run, excluded it from comparisons and corrected both the shuffled and hardest-answer gap branches. The primary runs used the intended scale throughout.
+
+To check the strongest alternative seen on validation and isolate the role of pairing, we extended **separate distances** and **shuffled guidance** to seeds 17, 42 and 73. These are exploratory comparisons. All gap-based methods use the same normalizer up to rounding. Matching both distances uses their own scale. The primary comparison and the held-out inputs remain unchanged.
+
 ## Decision rules
 
 1. Freeze all model variants before scoring the evaluation file. Use final adapters. Do not use test scores to select checkpoints, prompts or weights.
