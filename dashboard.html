@@ -61,6 +61,11 @@ aside{display:flex;flex-direction:column}
 .track:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(to right,transparent 0 calc(5% - 2px),var(--panel) calc(5% - 2px) 5%)}
 #machine{font-weight:600;font-size:16px}
 #sample{font-size:11px;margin-top:3px}
+#playback:not([hidden]){display:flex;align-items:center;gap:8px;margin-top:6px}
+#seek{min-width:40px;flex:1;margin:0;accent-color:var(--mint);cursor:pointer}
+#seek:focus-visible{outline:2px solid white;outline-offset:3px}
+#latest{font:11px var(--mono);color:var(--mint);padding:4px 6px;border:1px solid #454c72;border-radius:5px;background:#1d213b}
+#latest:disabled{color:var(--low);cursor:default}
 #meters{display:grid;gap:12px}
 #run{padding-top:14px;border-top:1px solid var(--stroke);display:grid;gap:7px}
 .lower{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:18px;margin-top:18px}
@@ -190,7 +195,12 @@ footer{padding-top:20px}
 <span id="telemetry" class="status"></span></div>
 <div id="hardware"><canvas id="rack" width="180" height="80" aria-hidden="true"></canvas></div>
 <div class="side">
-<div><div id="machine"></div><div id="sample" class="small"></div></div>
+<div><div id="machine"></div><div id="sample" class="small"></div>
+<div id="playback" hidden>
+<label for="seek" class="small">Replay</label>
+<input type="range" id="seek" min="0" max="0" value="0" aria-label="Replay hardware and training samples">
+<button id="latest" type="button">Latest</button>
+</div></div>
 <div id="meters"></div>
 <div id="run"></div>
 </div>
@@ -496,7 +506,7 @@ function line(label,amount) {
 function meter(label,amount,percent,color){
   const m=node('div'),bar=node('div',null,'track'),fill=node('i');
   fill.style.width=(num(percent)?Math.min(100,Math.max(0,percent)):0)+'%';
-  fill.style.setProperty('--tint',sessionOK?color:'#838aa9');
+  fill.style.setProperty('--tint',sessionOK||fileMode||replayAt||data.session?.status==='offline'?color:'#838aa9');
   bar.append(fill);m.append(line(label,amount),bar);
   return m;
 }
@@ -515,7 +525,7 @@ function methodName(m){return methodNames.get(m) || m || 'Unknown method'}
 // Use the actual sample times and a fixed 0–100% scale. Stop at gaps or device changes.
 function gpuHistory(s,index,meterNode) {
   if(!Array.isArray(data.history)||!data.history.length)return;
-  const end=ts(s.sampled_at),device=s.gpus[index]?.name;
+  const end=ts(s.sampled_at),device=s.gpus?.[index]?.name;
   const ordered=[...data.history,s].filter(sample=>ts(sample?.sampled_at)<=end)
     .sort((a,b)=>ts(b.sampled_at)-ts(a.sampled_at));
   const points=[];
@@ -552,7 +562,28 @@ function gpuHistory(s,index,meterNode) {
   spark.append(title,trace);
   meterNode.querySelector('strong').before(spark);
 }
-function hardware(s) {
+let replayAt=null;
+function readings(){
+  return (Array.isArray(data.history)?data.history:[]).filter(
+    x=>x&&x.status!=='offline'&&x.name===data.session?.name&&num(ts(x.sampled_at)));
+}
+$('seek').oninput=()=>{
+  const samples=readings(),i=Number($('seek').value);
+  replayAt=i<samples.length-1?samples[i].sampled_at:null;
+  hardware(data.session||{});
+};
+$('latest').onclick=()=>{replayAt=null;hardware(data.session||{})};
+function hardware(current) {
+  const samples=readings(),last=samples.length-1,offline=current.status==='offline';
+  const position=samples.findIndex(x=>x.sampled_at===replayAt);
+  if(position<0)replayAt=null;
+  const replay=position>=0,archived=replay||offline&&last>=0;
+  const s=replay?samples[position]:archived?samples[last]:current;
+  $('playback').hidden=last<1;
+  $('seek').max=Math.max(0,last);
+  $('seek').value=replay?position:Math.max(0,last);
+  $('seek').setAttribute('aria-valuetext',num(ts(s.sampled_at))?local(s.sampled_at):'No readings');
+  $('latest').disabled=!replay;
   const gpus=Array.isArray(s.gpus)?s.gpus.filter(Boolean):[];
   const items=[];
   (gpus.length?gpus:[{}]).forEach((g,i)=>{
@@ -567,9 +598,10 @@ function hardware(s) {
   items.push(memory('RAM',s.ram_used_gib,s.ram_total_gib,'GiB',1,colors.waiting));
   $('meters').replaceChildren(...items);
   $('machine').textContent=[s.name,gpus.length===1?gpus[0].name:null].filter(Boolean).join(' · ')||'No session connected';
-  $('sample').textContent=num(ts(s.sampled_at))?'Sampled '+local(s.sampled_at):'No hardware readings';
+  const prefix=replay?'Replay · ':archived?'Last reading · ':offline?'Offline since ':'Sampled ';
+  $('sample').textContent=num(ts(s.sampled_at))?prefix+local(s.sampled_at):'No hardware readings';
   const run=$('run');
-  run.replaceChildren(line(sessionOK||s.status==='offline'?'Session':'Last session state',s.status||'Unknown'));
+  run.replaceChildren(line(archived?'Recorded state':sessionOK||offline?'Session':'Last session state',s.status||'Unknown'));
   if(s.method||s.phase)run.append(node('div',[s.method&&methodName(s.method),s.phase].filter(Boolean).join(' · ')));
   run.append(meter('Step',value(s.step)+' / '+value(s.total),num(s.step)&&s.total>0?s.step/s.total*100:null,colors.active));
   run.append(line('Loss',value(s.loss,'',4)));
@@ -690,7 +722,7 @@ function refresh(rebuild=false){
   const s=data.session||{}, hasSample=num(ts(s.sampled_at));
   fresh=networkOK&&recent(data.updated_at,60);
   sessionOK=fresh&&hasSample&&recent(s.sampled_at,60)&&['running','idle'].includes(s.status);
-  const mode=fileMode?(snapshot?'Snapshot':'Offline'):!networkOK?'Disconnected':fresh?'Live':'Stale';
+  const mode=fileMode?(snapshot?'Snapshot':'Offline'):!networkOK?'Disconnected':fresh?'Feed live':'Stale';
   caption($('connection'),mode,fresh?colors.active:fileMode?colors.done:colors.waiting);
   const health=s.status==='offline'?'Offline':!hasSample?'No signal':fileMode?'Snapshot':sessionOK?'Live':'Stale';
   caption($('telemetry'),health,sessionOK?colors.active:health==='Stale'?colors.waiting:colors.unknown);

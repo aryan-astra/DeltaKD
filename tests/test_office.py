@@ -77,6 +77,10 @@ class OfficeTest(unittest.TestCase):
         self.assertEqual(history[-1]["status"], "offline")
         self.assertIsNone(history[-1]["loss"])
         self.assertEqual(history[-1]["gpus"], [])
+        archive = office.status(self.root, history_limit=None)["history"]
+        self.assertEqual(len(archive), 162)
+        self.assertEqual(archive[0]["step"], 0)
+        self.assertNotIn("private", json.dumps(archive))
 
     def test_scores_are_grouped_and_only_complete_schedules_count(self):
         folder = self.root / "artifacts" / "results"

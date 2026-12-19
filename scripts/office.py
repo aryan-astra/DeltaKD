@@ -111,7 +111,7 @@ def _results(root):
     return scores
 
 
-def status(root=ROOT):
+def status(root=ROOT, *, history_limit=160):
     office = root / "artifacts" / "office"
     roster = _parse(_read(root, office / "agents.json"))
     agents = []
@@ -127,7 +127,7 @@ def status(root=ROOT):
     ]
     samples = (r for r in _records(root, office / "telemetry.jsonl")
                if r.get("status") in ("running", "idle", "offline"))
-    history = [_session(row) for row in deque(samples, maxlen=160)]
+    history = [_session(row) for row in deque(samples, maxlen=history_limit)]
     return dict(updated_at=datetime.now(timezone.utc).isoformat(), agents=agents,
                 session=history[-1] if history else _session({}), history=history,
                 results=_results(root), events=events)
@@ -141,7 +141,9 @@ def export(destination, root=ROOT):
     if template.count(MARKER) != 1:
         raise ValueError("Expected one snapshot marker in dashboard.html")
     # JSON is embedded in a script block. Escape every '<', including closing script tags.
-    data = json.dumps(status(root), allow_nan=False, ensure_ascii=True).replace("<", r"\u003c")
+    # Include the complete recorded timeline once, outside the polling path.
+    data = json.dumps(status(root, history_limit=None), allow_nan=False, ensure_ascii=True)
+    data = data.replace("<", r"\u003c")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(template.replace(MARKER, data), encoding="utf-8")
 
