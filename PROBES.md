@@ -29,3 +29,16 @@ uv run --no-sync python -m deltakd.references
 ```
 
 Each invocation stores a separate run under `artifacts/probe/`. Keep the per-case records and raw captures local.
+
+## Additional measurements from frozen models
+
+Run [the exploratory inference checks](RETRY.md) with their separate cutoffs. The teacher interaction and geometry scripts use training inputs only and require both teacher caches. The format script requires the teacher already cached in Colab. It scores 128 validation questions under eight presentation conditions. The position of the original value and the letter representing it vary independently. Use the verified [decision models recipe](https://tinker-docs.thinkingmachines.ai/cookbook/recipes/decisions/) as background for the prefixed format.
+
+```sh
+uv run --no-sync python -m deltakd.interaction
+uv run --no-sync python -m deltakd.geometry_probe
+uv run --no-sync python scripts/colab.py --session deltakd-robust --format-probe --timeout 600 --name format --data artifacts/robust/data/mirrored.jsonl
+uv run --no-sync python -m deltakd.format_report
+```
+
+The [evidence review](EVIDENCE.md) describes prior work and interpretation limits. Geometric correlations are descriptive. A strong response to a change can accompany a wrong answer. The label-format comparison includes both new displayed labels and a prefilled prefix. It cannot determine the independent effect of either component.
