@@ -11,11 +11,14 @@ from statistics import fmean
 from .report import _write_csv
 
 _WINDOW = 10
+_PAIRED = ("plain", "mirror", "consistency", "bridge", "permuted")
+_COMPONENTS = ("aligned_js", "relative_loss")
 _NAMES = {
     "base": "Untuned", "teacher": "Teacher", "sft": "SFT", "labels": "Change labels",
     "features": "Features", "distances": "Distances", "delta": "DeltaKD",
     "soft": "Soft targets", "shuffled": "Shuffled",
     "worst": "Hardest answer", "focused": "Hardest answer + Δ",
+    **{method: method.title() for method in _PAIRED},
 }
 _STEP_FIELDS = ("step", "epoch", "elapsed_s", "ce", "auxiliary", "loss", "gradient_norm",
                 "lr", "skipped")
@@ -81,6 +84,7 @@ def _load(path):
             raise ValueError(f"Unexpected or corrupt step log for {key['run']}")
         window.append(step.get("mean_ce", step["ce"]))
         rows.append({**key, **{field: step.get(field) for field in _STEP_FIELDS},
+                     **{field: step[field] for field in _COMPONENTS if field in step},
                      "batch_rows": len(step["ids"]), "ce_mean_10": fmean(window),
                      "mean_ce": window[-1]})
     if data.get("steps", len(rows)) != len(rows):
@@ -104,6 +108,24 @@ def _load(path):
         "steps_sha256": _digest(log), "telemetry_sha256": _digest(telemetry),
     }
     return run, rows
+
+
+def _paired_summary(ax, panels, ink, gray):
+    """Use the sixth panel for the five methods' final training windows."""
+    ax.set_axis_off()
+    ax.set_title("Trailing means at the last step", loc="left", color=ink,
+                 fontsize=10, weight="bold", pad=9)
+    columns = ("Method", "Answer CE", "Aligned JS", "Relative loss")
+    for i, (run, rows) in enumerate(panels, 1):
+        values = [_NAMES[run["method"]], f"{rows[-1]['ce_mean_10']:.3g}"]
+        for key in _COMPONENTS:
+            tail = [row.get(key) for row in rows[-_WINDOW:]]
+            values.append("—" if None in tail else f"{fmean(tail):.3g}")
+        for j, (x, label) in enumerate(zip((0, 0.49, 0.73, 1), columns)):
+            options = dict(transform=ax.transAxes, ha="right" if j else "left", fontsize=9)
+            if i == 1:
+                ax.text(x, 0.87, label, color=gray, weight="bold", **options)
+            ax.text(x, 0.87 - 0.17 * i, values[j], color=ink, **options)
 
 
 def _plot(seed, panels, output):
@@ -130,7 +152,7 @@ def _plot(seed, panels, output):
     for ax, (run, rows) in zip(axes.flat, panels):
         x = [r["step"] for r in rows]
         y = [r["ce_mean_10"] for r in rows]
-        color = "#07715e" if run["method"] == "delta" else "#26578d"
+        color = "#07715e" if run["method"] in ("delta", "bridge") else "#26578d"
         ax.plot(x, [r["mean_ce"] for r in rows], color="#bbcbd9", linewidth=0.95)
         ax.plot(x, y, color=color, linewidth=2.2)
         ax.scatter(x[-1], y[-1], color=color, s=28, zorder=3)
@@ -146,7 +168,10 @@ def _plot(seed, panels, output):
         ax.grid(axis="y", color="#e5ebf1", linewidth=0.7)
         ax.set_axisbelow(True)
     for ax in list(axes.flat)[len(panels):]:
-        ax.set_visible(False)
+        if tuple(run["method"] for run, _ in panels) == _PAIRED:
+            _paired_summary(ax, panels, ink, gray)
+        else:
+            ax.set_visible(False)
     for ext in ("svg", "png"):
         fig.savefig(output / f"curves-seed-{seed}.{ext}", dpi=220, bbox_inches="tight",
                     pad_inches=0.24)
@@ -169,10 +194,14 @@ def build_curves(source, output):
     runs = [_load(p) for p in files]
     if len({run["run"] for run, _ in runs}) != len(runs):
         raise ValueError("Duplicate experiment manifest")
-    runs.sort(key=lambda pair: (pair[0]["seed"], pair[0]["stage"], pair[0]["method"]))
+    order = {method: i for i, method in enumerate(_PAIRED)}
+    runs.sort(key=lambda pair: (pair[0]["seed"], pair[0]["stage"],
+                                order.get(pair[0]["method"], len(order)), pair[0]["method"]))
     output.mkdir(parents=True, exist_ok=True)
     _write_csv(output / "runs.csv", runs[0][0].keys(), (r for r, _ in runs))
-    _write_csv(output / "steps.csv", _STEP_COLUMNS, (row for _, rows in runs for row in rows))
+    steps = [row for _, rows in runs for row in rows]
+    components = tuple(k for k in _COMPONENTS if any(k in row for row in steps))
+    _write_csv(output / "steps.csv", _STEP_COLUMNS + components, steps)
 
     text = [
         "# Training and resource use", "",

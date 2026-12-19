@@ -74,6 +74,8 @@ class CurveTests(unittest.TestCase):
         steps = self.records("steps.csv")
         self.assertEqual(len(steps), 22)
         self.assertNotIn("prompt", steps[0])
+        self.assertNotIn("aligned_js", steps[0])
+        self.assertNotIn("relative_loss", steps[0])
         self.assertEqual(float(steps[10]["ce_mean_10"]), 6.5)
         self.assertEqual(float(steps[11]["ce_mean_10"]), 2)
         self.assertEqual(self.records("runs.csv")[0]["skipped"], "1")
@@ -82,6 +84,30 @@ class CurveTests(unittest.TestCase):
                 for ext in ("png", "svg"):
                     path = self.output / f"curves-seed-{seed}.{ext}"
                     self.assertGreater(path.stat().st_size, 1000)
+
+    def test_paired_methods_and_optional_losses(self):
+        methods = ["plain", "mirror", "consistency", "bridge", "permuted"]
+        for method in reversed(methods):
+            run = self.manifest(method, method, steps=12)
+            js = 0.02 if method in ("consistency", "bridge", "permuted") else 0
+            relative = 0.5 if method in ("bridge", "permuted") else 0
+            rows = [dict(step=i, ce=1 / i, ids=[1, 2], aligned_js=js, relative_loss=relative,
+                         loss=1 / i + 10 * js + relative) for i in range(1, 13)]
+            (run / "steps.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+        legacy = self.manifest("legacy", "sft", seed=73, steps=1, completed=False)
+        (legacy / "steps.jsonl").write_text('{"step":1,"ce":0.2,"ids":[1]}', encoding="utf-8")
+
+        build_curves(self.root, self.output)
+        steps = self.records("steps.csv")
+        self.assertEqual([r["method"] for r in steps[:-1:12]], methods)
+        self.assertEqual([r["aligned_js"] for r in steps[::12]], ["0", "0", "0.02", "0.02", "0.02", ""])
+        self.assertEqual([r["relative_loss"] for r in steps[::12]], ["0", "0", "0", "0.5", "0.5", ""])
+        self.assertEqual(steps[0]["ce_mean_10"], steps[36]["ce_mean_10"])
+        if importlib.util.find_spec("matplotlib"):
+            svg = (self.output / "curves-seed-42.svg").read_text(encoding="utf-8")
+            for label in [m.title() for m in methods] + ["Aligned JS", "Relative loss"]:
+                self.assertIn(label, svg)
+            self.assertGreater((self.output / "curves-seed-42.png").stat().st_size, 1000)
 
     def test_missing_steps_rejected(self):
         self.manifest("run", "sft", steps=1)
