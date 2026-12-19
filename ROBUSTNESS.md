@@ -70,3 +70,43 @@ Every method uses seeds 17, 42 and 73. Each run makes one pass with 144 steps, t
 [Contrastive Instruction Tuning](https://aclanthology.org/2024.findings-acl.613/) studies representation alignment across paraphrases. [CROP](https://arxiv.org/abs/2608.13387) uses meaning-preserving and meaning-changing prompt variants to select distillation positions. [Geometry-aware representational alignment](https://arxiv.org/abs/2509.25253) studies hidden feature structure across language models. [Order sensitivity](https://aclanthology.org/2024.findings-naacl.130/) and [worst-prompt performance](https://arxiv.org/abs/2406.10248) motivate the paired checks.
 
 The specific experiment tests a normalized rule-by-action change under two phrasings, a conditional permutation control and separate tests for edits versus preservation. It does not establish a first discovery of consistency training or relational distillation.
+
+## Additional external diagnostic
+
+We fixed this check during development, before scoring the 15 frozen adapters or the unadapted student on the external file. It is separate from the primary test. The [Balanced COPA dataset card](https://huggingface.co/datasets/pkavumba/balanced-copa/blob/main/README.md) describes the public training split and its [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) license. [Work on causal reasoning controls](https://aclanthology.org/2021.acl-short.20/) motivates checking whether a model changes its answer when the premise changes.
+
+- Use the published file pinned in [the converter](deltakd/balanced.py). Keep attribution with the downloaded material. The project does not train on the file. The underlying models may have encountered it in pretraining.
+- Exclude the 100 pairs overlapping the previous COPA diagnostic and one contradictory pair with identical premises. Trim whitespace and align options using answer text. Require both members of each of 399 pairs to be correct. Also report item accuracy over 798 questions.
+- Compare each method with the unadapted student and compare Bridge with Consistency. Bootstrap entire pairs across fixed seeds. This analysis measures retention on a different task. It is an adapted subset of public data and supplies no official test or leaderboard score.
+- The adapted input has SHA-256 `052c740172cc2a611d4f150d4eb733c191275ce7a7118cced0a4153aa8c40df7`.
+
+## Reproduction
+
+Use the environment setup in the [runbook](RUNBOOK.md). The COPA preparation command below is needed only if the verified file is absent. A clean reproduction needs a fresh output directory and a single available Colab GPU. The new training and held-out rows are separate files. The local driver sends just the requested file and the experiment code. Repeated names are refused. Stop on any error and check the transfer receipt before retrying.
+
+```sh
+uv sync --frozen --extra report
+uv run --no-sync python -m unittest discover -s tests
+uv run --no-sync python -m deltakd.copa --output artifacts/data/copa.jsonl
+uv run --no-sync python -m deltakd.robust_data
+uv run --no-sync python -m deltakd.robust_inputs
+uv run --no-sync python -m deltakd.shortcut_audit
+uv run --no-sync python -m deltakd.balanced
+colab new -s deltakd-robust --gpu T4
+uv run --no-sync python scripts/colab.py --session deltakd-robust --robust --timeout 3200 --name teacher --data artifacts/robust/data/mirrored.jsonl -- --method teacher --eval-batch 40
+uv run --no-sync python scripts/colab.py --session deltakd-robust --robust --timeout 3200 --name fit42 --data artifacts/robust/data/mirrored.jsonl -- --train-suite mirror consistency bridge permuted --seed 42 --quartets 4 --eval-batch 48
+uv run --no-sync python scripts/colab.py --session deltakd-robust --robust --timeout 3200 --name plain --data artifacts/robust/data/development.jsonl -- --train-suite plain --seeds 17 42 73 --quartets 4 --eval-batch 48
+uv run --no-sync python scripts/colab.py --session deltakd-robust --robust --timeout 3200 --name fit17 --data artifacts/robust/data/mirrored.jsonl -- --train-suite mirror consistency bridge permuted --seed 17 --quartets 4 --eval-batch 48
+uv run --no-sync python scripts/colab.py --session deltakd-robust --robust --timeout 3200 --name fit73 --data artifacts/robust/data/mirrored.jsonl -- --train-suite mirror consistency bridge permuted --seed 73 --quartets 4 --eval-batch 48
+uv run --no-sync python -m deltakd.robust_audit
+uv run --no-sync python scripts/colab.py --session deltakd-robust --robust --timeout 3200 --name final --data artifacts/robust/data/heldout.jsonl -- --evaluate plain/plain_17 fit17/mirror fit17/consistency fit17/bridge fit17/permuted plain/plain_42 fit42/mirror fit42/consistency fit42/bridge fit42/permuted plain/plain_73 fit73/mirror fit73/consistency fit73/bridge fit73/permuted --eval-batch 48
+uv run --no-sync python -m deltakd.robust_audit --final
+uv run --no-sync python -m deltakd.robust_report
+uv run --no-sync python -m deltakd.curves --input artifacts/robust/results --output artifacts/robust/report
+uv run --no-sync python scripts/colab.py --session deltakd-robust --transfer --timeout 3200 --name base --data artifacts/transfer/data/balanced.jsonl -- --method base --eval-batch 48
+uv run --no-sync python scripts/colab.py --session deltakd-robust --transfer --timeout 3200 --name transfer --data artifacts/transfer/data/balanced.jsonl -- --evaluate plain/plain_17 fit17/mirror fit17/consistency fit17/bridge fit17/permuted plain/plain_42 fit42/mirror fit42/consistency fit42/bridge fit42/permuted plain/plain_73 fit73/mirror fit73/consistency fit73/bridge fit73/permuted --eval-batch 48
+uv run --no-sync python -m deltakd.transfer_report
+colab stop -s deltakd-robust
+```
+
+The primary audit checks file hashes, per-question scores, the exact optimizer sequence, teacher scaling and counterbalanced permutations. On completion, the two study trees under `artifacts/` each have a report, per-case tables and prediction files. The raw training steps, sampled resource use, checkpoints and source data stay local.
