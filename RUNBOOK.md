@@ -94,3 +94,20 @@ Desk states are a project log. They are maintained separately from sampled Colab
 ## Recovery
 
 If the CLI loses its connection before a heartbeat, the driver allows two retries. If the job finished on the remote side but the download failed, reuse its receipt with `uv run --no-sync python scripts/colab.py --session deltakd-pilot --name RUN_NAME --fetch-only`. A successful recovery requires the original remote ZIP and completion record. An interrupted training run has no mid-epoch resume. Use a new run name for a new attempt and retain the failed log. An expired Colab session loses remote-only files.
+
+## Exploratory follow-up on matched wordings
+
+This check was added after the original results revealed a reversal between template families. It uses the six frozen answer-only and DeltaKD adapters. It leaves the original evaluation untouched. A new set of 80 schedules is balanced across all eight ways of positioning original values in the A/B alternatives. For each schedule, both the rule and request are rephrased together. The two variants share all facts, options and targets.
+
+The input checksum is `94f6c83a5a1dbff969ff869b4c2ed4f9aba9de58efa95b3bc42bf85656b4fa2f`. Generate it once. The restore command checks the files against the local frozen inventory and transfers the adapters and manifests to a fresh session. Use an available session name and free accelerator. No training occurs here.
+
+```sh
+uv run --no-sync python -m deltakd.paired_prompts
+colab new -s deltakd-paired --gpu T4
+uv run --no-sync python -m deltakd.restore --session deltakd-paired
+uv run --no-sync python scripts/colab.py --paired --session deltakd-paired --name wording --data artifacts/paired/input.jsonl -- --evaluate v2_sft delta42 rep17/sft rep17/delta rep73/sft rep73/delta
+uv run --no-sync python -m deltakd.paired_report
+colab stop -s deltakd-paired
+```
+
+Inspect `artifacts/paired/report/report.md` and its CSV files. Compare both methods on each wording, strict success across both, and the share of answers that flip. The two-pass experiment averages candidate logits across paraphrases before selecting A or B. It doubles the query count. The gap between methods on wording 1 minus the gap on wording 0 measures how strongly the comparison depends on phrasing. Uncertainty covers the 80 schedules conditional on these particular templates and training seeds.
