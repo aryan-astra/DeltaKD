@@ -4,6 +4,8 @@
 
 **Feature-Aligned Knowledge Distillation for Efficient Instruction-Tuned Large Language Models**
 
+[Experimental findings](FINDINGS.md) · [Contract task and demo](CONTRACTS.md) · [Selective inference](GATE.md)
+
 [Research question](#research-question) · [Method](#method) · [Related work](#related-work) · [Evaluation](#evaluation) · [Run the pilot](RUNBOOK.md) · [Robustness study](ROBUSTNESS.md)
 
 </div>
@@ -17,6 +19,10 @@ DeltaKD investigates whether a small language model can learn this distinction f
 > The repository includes the [training code](deltakd/experiment.py), [result checks](deltakd/audit.py) and an [interactive lab dashboard](dashboard.html). The pilot measures how consistently a model selects the right value from two choices. Free-form editing remains an open question.
 
 ## Research question
+
+On a [public contract extraction task](CONTRACTS.md), the student read 404 of 4,885 candidate sentences and reproduced all 1,223 full-pipeline answers. Processing time averaged **12.00 seconds versus 70.49 seconds** on a warm Colab T4. Turning the neural correction off entirely took 5.40 seconds and scored only 0.05 F1 points lower. [Results and limitations](FINDINGS.md)
+
+The original calendar experiments test whether matching a teacher improves the reliability of edits. See the [controls](PROBES.md), [dialogue transfer](DIALOGUES.md), [rule-first follow-up](POLICY.md) and [related research](EVIDENCE.md).
 
 A meeting starts at **10:00**. A review takes place at **09:00**. Someone moves the meeting to **11:00**. Should the review move too?
 
@@ -130,7 +136,7 @@ We compare five training methods on 64 new schedules across three seeds. The key
 
 - **[MultiWOZ 2.4](https://aclanthology.org/2022.sigdial-1.34/)** · The [adapted test](deltakd/multiwoz.py) uses 128 choices across 115 dialogues. Half require replacing a field, half preserving it. The score measures field selection. Full dialogue-state tracking requires a different evaluation.
 - **[SuperGLUE COPA](https://super.gluebenchmark.com/tasks)** · The [loader](deltakd/copa.py) verifies the source archive and keeps all 100 labeled validation questions in their original answer order. This checks cause-and-effect choices after fine-tuning. It yields a public validation score only.
-- **[TinkerBench](https://thinkingmachines.ai/news/tinkerbench/)** evaluates agents that run training projects. It inspired the separation of development, cost tracking and held-out evaluation. DeltaKD reports its own task scores.
+- **[TinkerBench](https://thinkingmachines.ai/news/tinkerbench/)** evaluates training agents. We used the original data builder and raw scorer for its public contract task. Our custom Colab pipeline has no official agent rank.
 
 ### Reproduce the pilot
 
