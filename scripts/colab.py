@@ -110,6 +110,8 @@ try:
     if job.get("format_probe"):
         output.mkdir(parents=True)
         sys.argv = [str(code), "--data", str(data), "--output", str(output / "format.jsonl")]
+    if job.get("readout"):
+        sys.argv = [str(code), "--data", str(data), "--output", str(output), *job["args"]]
     try:
         runpy.run_path(str(code), run_name="__main__")
     except SystemExit as exc:
@@ -167,6 +169,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=1700)
     parser.add_argument("--fetch-only", action="store_true")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--policy", action="store_true", help="Isolate the fresh rule study")
+    study.add_argument("--readout", action="store_true", help="Fit or score frozen-feature heads")
     study.add_argument("--format-probe", action="store_true",
                        help="Run the standalone validation-only choice format probe")
     study.add_argument("--schema", action="store_true",
@@ -204,8 +208,14 @@ def main():
             parser.error("Reserved path or credential argument")
 
     source = ROOT / "scripts" / "option_probe.py" if opt.format_probe else SOURCE
+    if opt.readout:
+        if not opt.fetch_only and args not in (["fit"], ["score"]):
+            parser.error("Readout takes one stage, fit or score")
+        source = ROOT / "scripts" / "readout.py"
     folder_name = next((key for key in ("paired", "robust", "transfer", "probe", "format_probe", "schema")
                         if getattr(opt, key)), None)
+    if opt.policy or opt.readout:
+        folder_name = "policy"
     folder = ROOT / "artifacts" / (folder_name or "")
     results = folder / "results" if folder_name else RESULTS
     transport = folder / "transport" if folder_name else TRANSPORT
@@ -232,6 +242,8 @@ def main():
         }
         if opt.probe:
             job["probe"] = True
+        if opt.readout:
+            job["readout"] = True
         if opt.format_probe:
             job["format_probe"] = True
         with manifest.open("x", encoding="utf-8") as f:
