@@ -1,13 +1,15 @@
-"""Tests for input isolation and the unit of inference in the contract adaptation."""
-
 import unittest
+from importlib.util import find_spec
 
-import numpy as np
+AVAILABLE = find_spec("numpy") is not None
+if AVAILABLE:
+    import numpy as np
 
-from deltakd.contract_data import segments, label
-from deltakd.contract_grade import group_items, reply, paired, f1, apply
+    from deltakd.contract_data import segments, label
+    from deltakd.contract_grade import group_items, reply, paired, f1, apply
 
 
+@unittest.skipUnless(AVAILABLE, "Full contract checks use the dependencies in CONTRACTS.md")
 class ContractTest(unittest.TestCase):
     def test_offsets(self):
         text = "  First sample sentence. Second sample sentence!\n  " + "word " * 600

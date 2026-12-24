@@ -1,10 +1,14 @@
 import unittest
+from importlib.util import find_spec
 
-import numpy as np
+AVAILABLE = find_spec("numpy") is not None and find_spec("safetensors") is not None
+if AVAILABLE:
+    import numpy as np
 
-from deltakd.contract_residual import pairs, residual, normalize
+    from deltakd.contract_residual import pairs, residual, normalize
 
 
+@unittest.skipUnless(AVAILABLE, "Full contract checks use the dependencies in CONTRACTS.md")
 class TestDifference(unittest.TestCase):
     def test_identifiable(self):
         x = np.array([1.0, -1, 3, 4, -4])

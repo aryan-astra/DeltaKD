@@ -1,10 +1,14 @@
 import unittest
+from importlib.util import find_spec
 
-import numpy as np
+AVAILABLE = find_spec("numpy") is not None and find_spec("safetensors") is not None
+if AVAILABLE:
+    import numpy as np
 
-from scripts.contract_gate import active, decide
+    from scripts.contract_gate import active, decide
 
 
+@unittest.skipUnless(AVAILABLE, "Full contract checks use the dependencies in CONTRACTS.md")
 class TestGate(unittest.TestCase):
     def test_clipped_correction_cannot_change_skips(self):
         config = dict(lex=[3., 0.7], head=[-1., 2.], threshold=0.4, weight=0.1)

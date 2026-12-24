@@ -1,8 +1,12 @@
 import unittest
+from importlib.util import find_spec
 
-from scripts.contract_demo import fixed_batches
+AVAILABLE = find_spec("numpy") is not None and find_spec("safetensors") is not None
+if AVAILABLE:
+    from scripts.contract_demo import fixed_batches
 
 
+@unittest.skipUnless(AVAILABLE, "Full contract checks use the dependencies in CONTRACTS.md")
 class BatchTest(unittest.TestCase):
     def test_shapes(self):
         lengths = [28, 96, 150, 1024, 24, 32] * 50
