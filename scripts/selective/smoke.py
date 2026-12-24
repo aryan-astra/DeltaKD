@@ -1,0 +1,16 @@
+from core import *
+seed_all(17)
+net,trainable=build()
+data=Bundle('train')
+info,gate=reference(data)
+print('Gate',gate.reshape(2,-1).sum(1),sum(p.numel() for p in trainable))
+check_frozen(net,data,'train')
+start=time.perf_counter()
+for step,ix in enumerate(batches(17,512,1)):
+    net.zero_grad()
+    z=tail(net,*data.get((ix[:,None]*2+np.arange(2)[None,:]).ravel())).float()
+    loss=F.cross_entropy(z@net.get_base_model().lm_head.weight[TOKENS].float().T,data.y[ix].flatten())
+    loss.backward()
+    if step%8==0:print(step,loss.item(),torch.nn.utils.clip_grad_norm_(trainable,1.).item())
+torch.cuda.synchronize()
+print('epoch time',time.perf_counter()-start)
