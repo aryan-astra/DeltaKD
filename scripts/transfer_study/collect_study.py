@@ -108,7 +108,9 @@ def verify():
         print("Completing coverage",len(missed),missed[:12],flush=True)
         assert not any(Path(p).is_symlink() for p in missed)
         pack("other_records",missed)
-        covered, listing = verify_zips()
+        # Preserve records already verified against the separately stored base inputs.
+        supplemental, listing = verify_zips()
+        covered.update(supplemental)
         assert required<=covered, sorted(required-covered)[:12]
     listing[SMALL[0]]=dict(sha256=fingerprint(SMALL[0]),bytes=Path(SMALL[0]).stat().st_size)
     report = dict(bundles=listing, base_inputs=by_input,
