@@ -1,0 +1,5 @@
+# Preserve the Colab study's byte-level evidence across Windows checkouts and archives.
+scripts/transfer_study/**/*.py text eol=lf
+scripts/transfer_study/**/*.md text eol=lf
+docs/transfer/*.ipynb text eol=lf
+docs/transfer/*.png binary
