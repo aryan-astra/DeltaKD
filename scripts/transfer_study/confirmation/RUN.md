@@ -6,6 +6,7 @@ Start a fresh Colab session for each notebook. All private study files referred 
 
 | Goal | Files to upload | Runtime and output |
 | --- | --- | --- |
+| Inspect the QQP improvement | [Verify-QQP.ipynb](../../../docs/transfer/Verify-QQP.ipynb) | CPU. Recount nonduplicates and real duplicates separately from 864 rows of embedded aggregate counts. |
 | Compare results without running an LLM | Results-DeltaKD.ipynb | CPU. Embedded aggregate counts reconstruct 3,840 metric rows, including 960 rows averaging the budgets. Choose either pool, a label count, mean or first draw, and a reference. |
 | Refit the classifier from saved features | Train-DeltaKD.ipynb and DeltaKD-Training.npz | CPU. Upload the 142,337,805-byte NPZ in the Files sidebar under /content first. Reconstruct aligned, score and adaptive classifiers with 192 labels. No question text or held-out key is included. |
 | Enter a pair of texts | Compare-DeltaKD.ipynb | GPU. Downloads the pinned Qwen3-0.6B base once. Compares four readouts from each pool, embedded in the notebook. Use `other` for an unknown source. The sign gives the answer. A margin is not a probability. |
@@ -107,3 +108,14 @@ python -m confirmation.archives outputs inventory
 ```
 
 CSV files and machine-readable checks are under `replication/results/`. Each interval matrix has an explicit comparison number or column. The ZIP inventories record member counts, byte counts and SHA-256 digests. Logs and source snapshots are in reproduction.zip. The archives contain private benchmark text, labels or model-derived material. They must stay out of source control.
+
+## Rebuild the QQP counts independently
+
+This optional last step applies to the **fully restored** two-panel workspace. The aggregate-only viewer and its companion CSV were created after packaging, so they are outside the archived prediction locks. In a new Colab session, place the repository copies of [question_audit.py](../lab/question_audit.py) and [question_counts.py](../lab/question_counts.py) in /content/recount. Run the following from /content.
+
+```bash
+cd reviewed
+CUDA_VISIBLE_DEVICES= PYTHONPATH=. python ../recount/question_audit.py ../question-check
+```
+
+The destination must be new. The script uses the saved margins, archived grading code and the binary keys. It emits an 864-row aggregate CSV, the self-contained Verify-QQP.ipynb and a JSON check. The CSV rows report joint decision counts per class, training draw and comparator. The `twice_concordant` columns count two for each correctly ordered positive–negative pair and one for a tie. The notebook uses them to reconstruct the area under the ROC curve. Verification compares both class rates, ranking and accuracy with the original analysis. This operation does not load a transformer or modify a decision.

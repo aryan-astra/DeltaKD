@@ -80,6 +80,14 @@ The student learned to reject more nonduplicate QQP questions. For the new train
 
 All nine combinations of training size and evaluation setting favored the feature method for correct rejections. In the fresh pool the improvement was 3.61, 3.62 and 3.52 points at 48, 192 and 768 labels. The true-match intervals still permit a small loss or a gain. We cannot claim that recall is preserved. The mean QQP ranking measure, ROC AUC, also rose from 86.22% to 88.54% in the fresh pool. That observation is descriptive. We did not adjust a threshold on test data.
 
+### Check the QQP numbers
+
+Open [Verify-QQP.ipynb](../../docs/transfer/Verify-QQP.ipynb) in Colab and choose **Run all** on CPU. It includes the [aggregate QQP counts](../../docs/transfer/qqp-counts.csv). The default compares the aligned student with the separately tuned score student. You can change the training pool, test panel, label count and draw. No model download or raw questions are required.
+
+For example, the **single exported model** trained with 192 labels on the fresh pool corrected 468 false matches made by score transfer and introduced 210 new false matches among 8,192 nonduplicates. Among 8,192 real duplicate pairs, it fixed 381 missed matches and introduced 332 new misses. Overall it answered 307 more pairs correctly than the score student on this QQP sample. This is one specific fit. The 14.75% reduction above is calculated across the full set of draws and budgets.
+
+The count file comes from the restored margins. The independent recount uses sorted score comparisons for AUC and checks true and false decisions separately. All 1,728 comparisons of individual method results agreed with the earlier tables. The counts reproduce the point estimates. Resampling intervals require the underlying paired items and are recorded separately.
+
 ### How strong is the evidence?
 
 The bracketed intervals in both tables use an exploratory, enlarged set of simultaneous intervals. The [diagnostic protocol](lab/CLASSES.md) uses 20,000 paired resamples, covering 384 class comparisons plus the [original 714 follow-up contrasts](lab/BANDS.md), including duplicates. It combines a maximum standardized-deviation rule within each resampling group and an allowance for ten groups. The resulting approximate joint coverage target is 95% for that defined family. We report the crossed version that varies test examples and the matched training draws. We also computed item-only bands. The student–teacher graph identifies the earlier, narrower 714-comparison analysis explicitly. The broad checks were added **after** inspecting results. They cannot correct for everything tried across this project.
