@@ -63,12 +63,16 @@ def validate(out,complete):
         second=out/"replication/lock.json"
         require(digest(second)==SECOND,"Unexpected replication manifest")
         locks.append(second)
-        for name,key in (("decisions","outputs"),("bands","files")):
+        for name,key in (("decisions","outputs"),("bands","files"),("extended_check","files")):
             p=out/"replication/results"/(name+".json")
             row=json.loads(p.read_text())
             require(row["lock"]==SECOND,"Inconsistent "+name)
             for f,d in row[key].items():
                 require(digest(out/safe(f))==d,"Result mismatch "+f)
+        detail=json.loads((out/"replication/results/class_check.json").read_text())
+        require(detail["first"]==FIRST and detail["second"]==SECOND,"Class analysis inputs changed")
+        for f,d in detail["outputs"].items():
+            require(digest(out/safe(f))==d,"Class table mismatch "+f)
     checked={}
     for lock in locks:
         for name,sha in manifest(lock).items():
@@ -87,6 +91,11 @@ def unpack(zpath,out,versions,base=False):
                 continue
             name=item.filename
             rel=safe(name)
+            # Primary code snapshots can contain an earlier partial copy of a later job's log.
+            # Restore both log streams, retaining their complete contents in separate folders.
+            if zpath.name=="reproduction.zip" and rel.suffix==".log":
+                rel=PurePosixPath("replication","logs")/rel
+                name=str(rel)
             if base and rel.parts[0]!="run":
                 continue
             dest=out/rel
