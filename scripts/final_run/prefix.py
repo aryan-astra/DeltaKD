@@ -44,7 +44,7 @@ def cache(net,tok,key):
     offsets=np.cumsum(np.r_[0,lengths])
     dim=net.config.hidden_size
     data=np.lib.format.open_memmap(key+'.npy',mode='w+',dtype='float16',
-                                   shape=(offsets[-1],dim))
+                                   shape=(int(offsets[-1]),int(dim)))
     index=np.argsort(lengths,kind='stable')
     taps={}
     def hook(layer):
