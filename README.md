@@ -4,11 +4,23 @@
 
 **Feature-Aligned Knowledge Distillation for Efficient Instruction-Tuned Large Language Models**
 
-[Experimental findings](FINDINGS.md) · [Contract task and demo](CONTRACTS.md) · [Selective inference](GATE.md)
+[DeltaKD-20 results](scripts/transfer_study/README.md) · [Results notebook](docs/transfer/Results-DeltaKD.ipynb) · [Learning method](scripts/transfer_study/METHOD.md) · [Verify on Colab](scripts/transfer_study/confirmation/RUN.md)
+
+[Earlier experiments](FINDINGS.md) · [Contract task and demo](CONTRACTS.md) · [Selective inference](GATE.md)
 
 [Research question](#research-question) · [Method](#method) · [Related work](#related-work) · [Evaluation](#evaluation) · [Run the pilot](RUNBOOK.md) · [Robustness study](ROBUSTNESS.md)
 
 </div>
+
+## DeltaKD-20
+
+**Can a smaller model recognize duplicate questions more reliably by learning from a teacher’s internal features?** We trained a classifier on the first 20 blocks of Qwen3-0.6B using internal representations and answer scores from Qwen3-1.7B. The student uses one prompt and runs without the teacher.
+
+On a fresh, custom sample of 34,816 text pairs, the aligned student averaged **80.11%** across three sources and three label budgets. Learning from teacher scores alone averaged **79.11%**. On the duplicate-question subset, the false-match rate fell from **24.29% to 20.71%**. That error breakdown is exploratory. A proposed adaptive rule failed its planned comparison, and the student has no established overall advantage over a teacher calibrated with the same labels.
+
+[Results, limitations and uncertainty](scripts/transfer_study/README.md) · [First held-out study](scripts/transfer_study/PRIMARY.md) · [Research and data](scripts/transfer_study/RESEARCH.md)
+
+## Original pilot
 
 **When one instruction changes, which parts of the answer should change with it?**
 
