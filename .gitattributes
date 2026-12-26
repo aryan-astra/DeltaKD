@@ -2,4 +2,5 @@
 scripts/transfer_study/**/*.py text eol=lf
 scripts/transfer_study/**/*.md text eol=lf
 docs/transfer/*.ipynb text eol=lf
+docs/transfer/*.csv text eol=lf
 docs/transfer/*.png binary
