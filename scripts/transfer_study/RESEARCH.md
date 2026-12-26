@@ -27,6 +27,16 @@ The specific test combines a score prior, a training-only hidden-feature map and
 
 These controls are a concrete experimental contribution. The underlying ideas of learning with privileged information, probing, ridge regression, order consistency and calibration have substantial prior work. This review does not establish global novelty, priority or state-of-the-art performance. The projected-spectrum analysis was added after a training-only dimensionality audit. The [plan](SPECTRUM.md) records its exploratory status.
 
+## How to interpret fewer false matches
+
+This section was added after the class-specific follow-up. The result concerns a labeled question-pair task at a fixed decision threshold. Three comparisons put that result in context.
+
+- [Trans-Encoder](https://arxiv.org/abs/2109.13059) studied joint learning between bi-encoders and cross-encoders for sentence pairs. Pairwise distillation already has a literature. Our test uses a single frozen, shortened decoder student with different training signals and identical inference inputs.
+- [Pointwise Paraphrase Appraisal is Potentially Problematic](https://arxiv.org/abs/2005.11996) shows why pair accuracy alone can miss failures in use. We separate false matches from missed duplicates, inspect ranking and compare a single exported model with the average procedure. A real retrieval or answer-reuse system would require a separate evaluation of full candidate lists, changed duplicate rates and costs of mistakes.
+- [A Study on Hidden Layer Distillation for Large Language Model Pre-Training](https://arxiv.org/abs/2605.11513) compares hidden and score transfer in another setting and finds inconsistent advantages. [Linear Projections of Teacher Embeddings for Few-Class Distillation](https://arxiv.org/abs/2409.20449) directly studies the limitations of a small answer space. A short answer space is a reason to test hidden transfer. It does not guarantee that hidden transfer will win.
+
+The narrower finding is a measured decrease in false matches against two score controls on both of our QQP samples, alongside a failed attempt to route the learning signal by teacher accuracy. The [class comparisons](lab/CLASSES.md) are exploratory. To establish this error pattern as a new primary result would require an independent, predeclared study with more question sources and an explicit acceptable loss in duplicate recall. The current data do not prove the absence of that loss.
+
 ## Checkpoints and data
 
 The main student is [Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B). The main teacher is [Qwen3-1.7B](https://huggingface.co/Qwen/Qwen3-1.7B). The alternative [Qwen3-4B-Instruct-2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) uses a different native assistant cue. It is a model replacement, so a comparison cannot isolate parameter count. The [DeBERTa NLI reference](https://huggingface.co/MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli) sees both entailment directions. Its logistic classifier uses all available training labels. It is an external quality reference with different supervision and prediction cost.
