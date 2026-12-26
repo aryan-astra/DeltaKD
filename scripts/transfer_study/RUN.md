@@ -2,6 +2,8 @@
 
 For inference, see [the paraphrase demo](INFERENCE.md) or [the choice demo](CHOICE_DEMO.md). For a CPU-only statistical check on Colab use the much smaller [outcome bundle](RECHECK.md). The full rebuild below is for a project workspace that has the earlier private archives. A public checkout does not contain those archives.
 
+For the finished experiment, use [the recovery procedure](confirmation/RUN.md). It can restore the measured predictions, labels and code and check them without loading an LLM. A new end-to-end run on another system can produce different numerical results, metadata and file hashes. Several scripts explicitly validate the archived experiment. Keep the original evidence and all its guards intact.
+
 ## Inputs
 
 Work on one Colab GPU. Our research run used a Tesla T4. Avoid concurrent benchmarks. The raw inference timings were captured before starting the competing study jobs. The later job logs include I/O, scheduling and some overlapping GPU use. They do not provide independent hardware comparisons.
@@ -120,4 +122,23 @@ python -m figures.training_charts
 
 The first command runs supplemental_lock.py and registry.py before any main score calculation. The lock binds every score, readout, training selection and analysis script. It also includes unrelated earlier utility scripts in the working directory. Use a fresh directory for an independent run. Do not replace an existing predictions.json. Keep prediction code and data sealed while grading. The remaining commands produce charts from the completed tables.
 
-Internal transport scripts create verified private ZIPs throughout a run. They are unnecessary for scoring. Temporary prefix arrays can be rebuilt and are omitted from the local delivery. Prior study evidence, model caches and the downloaded data remain private. Running the evaluation locally on a personal computer is unnecessary.
+## Context and timing
+
+The following is the run sequence for the original locked workspace. Skip these commands on a restored copy with completed results. The matched teacher calibration script checks the precise SHA-256 of the original manifest. Use the reference workspace from [recovery](confirmation/RUN.md) to inspect those inputs. The reference timings load pinned models, so use an otherwise idle GPU and the recorded model cache. Each command runs independently and writes its own result.
+
+```bash
+python -m figures.resources
+CUDA_VISIBLE_DEVICES= python -m figures.context_fit
+python -m figures.context_grade
+python -m figures.context_charts
+for role in teacher nli large
+do
+    python -m figures.reference_speed "$role"
+done
+python -m figures.time_summary
+python -m figures.time_charts
+```
+
+The [follow-up plan](figures/CONTEXT.md) distinguishes label-matched references and controlled warm inference timings. The main result includes both the stronger and weaker comparisons. The additional [fresh-panel procedure](confirmation/RUN.md) has an independent draw, prediction lock, statistical replay and evidence collection.
+
+Internal transport scripts create verified private ZIPs throughout a run. They are unnecessary for scoring. The archival commands in collect_study.py depend on the stage-specific ZIPs created during the original execution. They are not a substitute for those files. Temporary prefix arrays can be rebuilt and are omitted from the local delivery. Prior study evidence, model caches and the downloaded data remain private. Running the evaluation locally on a personal computer is unnecessary.
