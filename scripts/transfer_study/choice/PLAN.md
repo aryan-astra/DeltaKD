@@ -1,0 +1,21 @@
+# Independent check on answer choice tasks
+
+The earlier order study and new paraphrase study use different tasks and sample pools. This is a separate prospective extension. No tuning on the three new validation sets. Keep evaluation keys detached until the scripts, inputs, checkpoints and predictions are hashed. Report all methods, including failures.
+
+## Sample
+
+Use QASC (8 choices), CommonsenseQA (5) and Social IQa (3). The model sees the question and answer choices, with the short scenario supplied by Social IQa. Omit retrieved facts, rationales, labels, task names and question concepts. Use up to 768 distinct training groups per source selected by seeded random permutation, with one question per group. Use the full public validation sets after filtering. Exclude repeated normalized questions and previously used questions from the earlier science and paraphrase archives. Keep validation priority over training. For Social IQa, use one question per normalized context to avoid counting the same setup twice. Keep other repeated templates identifiable as a limitation. Question-plus-options must fit in 192 Qwen tokens in both orders. Exclude empty, ambiguous, duplicate and chat-control string choices. No hidden test server or official leaderboard is involved.
+
+Assign a reproducible random option order based on question text alone, plus a second cyclic order shifted one place. Keep both for a robustness check. The deployed and primary prediction uses one pass in the first order. Treat a question as one unit and weight the three sources equally. The three source-specific estimators share their fixed settings. Use the same 32 nested draw indices across arms, now sampling 16, 64 and 256 *whole questions* per source from the 768, without using any labels for sampling. The position of the correct answer is never provided to unlabeled controls.
+
+## Transfer rule
+
+Take the last token of the answer prompt, and the fixed output embedding of each possible letter. Subtract the training-only mean hidden vector by view and subtract the mean of the eligible letter embeddings. Multiply the two element by element. Summing the final layer's vector reconstructs the centered answer logit. The vectors retain how each component contributed to that sum. Map each choice back to its first-order identity before averaging. This extends the binary experiment to a variable number of answers without a separate language model call per choice.
+
+Use the student's first 20 blocks with taps 14 and 20. Compare all 28 with taps 14, 20, 25 and normalized 28 separately. Use the teacher's 20, 25 and normalized 28. Equalize the average squared norm by tap. Learn the same transfer operator from both orders (ridge 0.05), a hidden weight of 10, supervised ridge 2 and prior 0.25. The prior is the centered softened average of the two teacher score vectors. Fit centered one-hot labels with unit root-mean-square per question. Select the highest predicted value per question. Evaluate the same head independently on the second order, after reversing the permutation.
+
+Controls include gold only, analogous teacher scores with the same penalty, the score setting selected on the previous paraphrase development data, a teacher-score prior without alignment, deeper-student features and three conditional shuffles. The latter shuffle complete questions and reflect back to preserve the span of both teacher score vectors, soft targets and token lengths. Include direct raw and position-centered single-order logits for both base models and their two-order averages. The second orientation is never a free pass for a one-call comparison.
+
+## Interpretation
+
+Primary for this extension is the 20-block average across the three label budgets, paired on questions and draws. Require positive lower 95% endpoints against matched scores, the other score recipe, the three-control mean and gold for a feature-specific claim. Report the comparison with the original direct student, teacher and two-order averages separately. Use 20,000 stratified paired bootstraps, with fixed-fit and crossed-draw sensitivity. Treat individual datasets, 28-block comparisons, individual budgets, and comparisons with the earlier order study as exploratory. Adding this check does not amend the main experiment or turn a weak result there into a success.
